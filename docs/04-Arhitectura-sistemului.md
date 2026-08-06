@@ -100,13 +100,9 @@ Fiecare decizie e consemnată cu alternativele luate în calcul și motivul aleg
 
 **Consecință:** operațiunea de sincronizare trebuie să fie **idempotentă** — retrimiterea aceluiași lot, după o întrerupere de rețea, nu are voie să dubleze înregistrările.
 
-**Mecanismul de idempotență**, în trei piese:
+**Mecanismul de idempotență** rezultă direct din decizia DA-7: se transmit doar evenimente imuabile, identificate printr-un `UUID` generat pe client. Serverul are constrângere de unicitate pe acest identificator, deci o a doua inserare a aceluiași eveniment eșuează la nivel de bază de date și se raportează ca succes. Nu există actualizări, deci nu există conflicte de versiune.
 
-1. **Identificator generat pe client.** Fiecare sesiune primește un `UUID` în momentul creării locale, nu la înregistrarea pe server. Un contor incremental nu ar funcționa, pentru că s-ar ciocni între dispozitive.
-2. **Upsert pe server.** Constrângere de unicitate pe `UUID`. Dacă înregistrarea nu există, se inserează; dacă există, se actualizează. Retrimiterea aceluiași lot nu produce înregistrări noi.
-3. **Contor de versiune.** O sesiune poate fi sincronizată cât este încă deschisă (`endUtc` nul) și retrimisă după închidere. Câmpul `revision`, incrementat la fiecare modificare locală, permite serverului să respingă un lot întârziat care ar suprascrie date mai noi: se acceptă doar dacă `revision` primit este strict mai mare decât cel stocat.
-
-Clientul marchează local sesiunile ca sincronizate **numai după primirea confirmării**, care conține lista identificatorilor acceptați. Dacă răspunsul se pierde, sesiunile rămân nemarcate și se retrimit la următoarea ocazie — fără efect advers.
+Clientul marchează local evenimentele ca sincronizate **numai după primirea confirmării**, care conține lista identificatorilor acceptați. Dacă răspunsul se pierde, evenimentele rămân nemarcate și se retrimit la următoarea ocazie — fără efect advers.
 
 ### DA-3. Sursa de date despre vehicul este abstractizată
 
@@ -143,6 +139,21 @@ Clientul marchează local sesiunile ca sincronizate **numai după primirea confi
 **Consecință asupra regulii săptămânale.** Regulamentul definește săptămâna ca intervalul de luni 00:00 până duminică 24:00. Măsurată în UTC — la fel ca la tahograful real — granița cade în România **luni la ora 03:00 locală** vara și 02:00 iarna. Contorul săptămânal se resetează la acel moment, nu la miezul nopții locale.
 
 Comportamentul este corect, dar contraintuitiv pentru utilizator. Interfața trebuie să indice explicit că perioadele de referință sunt calculate în UTC, iar orele afișate sunt convertite local.
+
+### DA-7. Datele sunt un jurnal cu adăugare exclusivă; modificarea se face doar din interfața web
+
+**Alternative:** perioade modificabile, cu actualizare la închidere și posibilitate de corecție din aplicație.
+
+**Decizie:** aplicația mobilă poate **doar insera** evenimente imuabile. Nu poate modifica și nu poate șterge. Corecțiile se fac exclusiv din interfața web, de către dispecer, și se înregistrează tot prin adăugarea unui eveniment de tip `CORRECTION`, care nu suprascrie originalul.
+
+**Motiv:** un tahograf fără garanția că datele nu pot fi rescrise nu are nicio valoare. Un șofer care își poate ajusta orele după fapt anulează scopul aparatului. Separarea drepturilor — șoferul produce date, dispecerul le corectează — reproduce modelul real, în care corecțiile sunt operate de altcineva decât cel evaluat, și rămân trasabile.
+
+**Consecințe:**
+
+- Nu se stochează *perioade* de condus, care ar trebui modificate la închidere, ci **evenimente de schimbare a stării**. Perioadele devin o proiecție calculată, reconstruibilă oricând.
+- Restricția se aplică **pe server**, prin verificarea rolului din token. Absența unui buton din interfață nu este o măsură de securitate.
+- Sincronizarea se simplifică radical: doar inserări, idempotente prin constrângerea de unicitate. Contorul de versiune din DA-2 devine inutil.
+- Butonul „Șterge istoricul" din prototip se elimină.
 
 ---
 

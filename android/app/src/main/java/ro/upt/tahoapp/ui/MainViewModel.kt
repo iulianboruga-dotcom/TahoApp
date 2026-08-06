@@ -50,22 +50,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _exportFiles.value = CsvExporter.existingFiles(context)
     }
 
-    fun exportSegments() {
+    fun exportSegments() = export { CsvExporter.exportSegments(context) }
+
+    fun exportPoints() = export { CsvExporter.exportPoints(context) }
+
+    private fun export(block: suspend () -> CsvExporter.ExportResult) {
         viewModelScope.launch {
-            val file = CsvExporter.exportSegments(context)
+            val result = block()
             refreshExports()
-            _message.value = "Generat: ${file.name}"
-            CsvExporter.share(context, file)
+            _message.value = if (result.savedToDownloads) {
+                "Salvat in Descarcari: ${result.fileName}"
+            } else {
+                "Generat: ${result.fileName} (nu s-a putut scrie in Descarcari)"
+            }
         }
     }
 
-    fun exportPoints() {
-        viewModelScope.launch {
-            val file = CsvExporter.exportPoints(context)
-            refreshExports()
-            _message.value = "Generat: ${file.name}"
-            CsvExporter.share(context, file)
-        }
+    fun open(file: File) {
+        CsvExporter.open(context, file)
     }
 
     fun share(file: File) {

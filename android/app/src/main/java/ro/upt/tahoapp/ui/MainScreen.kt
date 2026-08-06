@@ -153,16 +153,30 @@ fun MainScreen(
 
                 if (exportFiles.isNotEmpty()) {
                     item {
-                        Text(
-                            "Fisiere generate",
-                            style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.padding(top = 16.dp, bottom = 8.dp)
-                        )
+                        Column(modifier = Modifier.padding(top = 20.dp, bottom = 4.dp)) {
+                            Text("Fisiere generate", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "Salvate si in folderul Descarcari al telefonului",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
                     }
                     items(exportFiles) { file ->
-                        TextButton(onClick = { viewModel.share(file) }) {
-                            Text("${file.name}  (${file.length() / 1024} KB)")
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(file.name, style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    "${file.length() / 1024} KB",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                            TextButton(onClick = { viewModel.open(file) }) { Text("Deschide") }
+                            TextButton(onClick = { viewModel.share(file) }) { Text("Trimite") }
                         }
+                        HorizontalDivider(color = Color.LightGray.copy(alpha = 0.4f))
                     }
                 }
             }

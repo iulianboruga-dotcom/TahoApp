@@ -27,6 +27,20 @@ interface SegmentDao {
     @Query("SELECT * FROM segments WHERE endUtc IS NULL ORDER BY startUtc DESC LIMIT 1")
     fun observeOpenSegment(): Flow<Segment?>
 
+    /**
+     * Recalculeaza distanta, viteza maxima si numarul de puncte pentru un segment,
+     * pornind de la punctele care ii sunt atribuite in acel moment.
+     * Astfel statisticile sunt corecte chiar daca punctele au fost reatribuite.
+     */
+    @Query("""
+        UPDATE segments SET
+            distanceMeters = (SELECT COALESCE(SUM(stepMeters), 0) FROM location_points WHERE segmentId = :segmentId),
+            maxSpeedKmh    = (SELECT COALESCE(MAX(speedKmh), 0)   FROM location_points WHERE segmentId = :segmentId),
+            pointCount     = (SELECT COUNT(*)                     FROM location_points WHERE segmentId = :segmentId)
+        WHERE id = :segmentId
+    """)
+    suspend fun recomputeStats(segmentId: Long)
+
     @Query("DELETE FROM segments")
     suspend fun deleteAll()
 }

@@ -93,7 +93,37 @@ Un tahograf digital nu are această problemă, deoarece cardul de șofer păstre
 | **CF29** | Dacă utilizatorul acceptă, aplicația solicită numărul de ore conduse în săptămâna calendaristică curentă și în cea precedentă | Obligatorie |
 | **CF30** | Valorile introduse manual sunt incluse în calculul limitelor săptămânală și bisăptămânală, dar sunt marcate distinct față de timpul măsurat automat | Obligatorie |
 | **CF31** | Atât timp cât istoricul este incomplet — istoric neintrodus și mai puțin de două săptămâni calendaristice de la instalare — aplicația afișează un avertisment că limitele săptămânală și bisăptămânală sunt orientative | Obligatorie |
-| **CF32** | Utilizatorul poate introduce sau corecta ulterior orele anterioare, din ecranul de setări | Opțională |
+| **CF32** | Utilizatorul poate introduce ulterior orele anterioare, dacă a refuzat la prima pornire | Opțională |
+
+### 2.7. Integritatea datelor și drepturile de acces
+
+Un aparat de evidență a timpului de muncă își pierde orice valoare dacă persoana evaluată își poate modifica propriile înregistrări. Cerințele următoare stabilesc separarea drepturilor.
+
+| Cod | Cerință | Prioritate |
+|---|---|---|
+| **CF33** | Aplicația mobilă poate doar **adăuga** înregistrări. Nu dispune de nicio funcție de modificare sau ștergere a datelor înregistrate | Obligatorie |
+| **CF34** | Serverul respinge, cu cod `403`, orice cerere de modificare sau ștergere provenită de la un cont cu rol de șofer, indiferent de conținutul cererii | Obligatorie |
+| **CF35** | Dispecerul poate corecta o înregistrare din interfața web. Corecția se înregistrează ca element nou, care indică înregistrarea corectată, autorul și motivul; înregistrarea originală rămâne neschimbată și vizibilă | Obligatorie |
+| **CF36** | Istoricul complet, incluzând atât valorile originale cât și corecțiile, poate fi consultat din interfața web | Obligatorie |
+| **CF37** | Sistemul detectează și semnalează neconcordanțele de marcaj temporal care indică o modificare a ceasului dispozitivului. Înregistrările afectate se marchează, nu se elimină | Opțională |
+
+### 2.8. Tura de lucru: șofer, vehicul și kilometraj
+
+Un tahograf digital este montat în vehicul: vehiculul este fix, iar șoferii se schimbă prin introducerea cardului. O aplicație instalată pe telefon funcționează invers: telefonul aparține șoferului, iar vehiculul se schimbă.
+
+Ambele situații sunt reale și nu se exclud. Sistemul le tratează unitar prin noțiunea de **tură de lucru**, care asociază un șofer, un vehicul și kilometrajul de la începutul turei. Diferența dintre cele două moduri de utilizare se reduce la un singur reglaj: care dintre cele două entități este reținută implicit și care este solicitată la fiecare tură.
+
+La pornirea monitorizării, cardul de tahograf real cere confirmarea kilometrajului. Aceeași informație are aici o funcție suplimentară: comparată cu distanța măsurată prin GPS, permite detectarea perioadelor în care aplicația nu a înregistrat — telefon descărcat, serviciu oprit de sistem, șofer care a uitat să pornească aplicația.
+
+| Cod | Cerință | Prioritate |
+|---|---|---|
+| **CF38** | O tură de lucru asociază un șofer, un vehicul și kilometrajul înregistrat la începutul ei. Tura se consemnează ca eveniment și nu poate fi modificată ulterior din aplicație | Obligatorie |
+| **CF39** | La pornirea monitorizării, aplicația solicită selectarea vehiculului dintr-o listă, identificat prin numărul de înmatriculare | Obligatorie |
+| **CF40** | Aplicația solicită introducerea kilometrajului la începutul turei și la încheierea ei | Obligatorie |
+| **CF41** | Modul de utilizare este configurabil: **dispozitiv personal** — șoferul este reținut, vehiculul se solicită la fiecare tură; **dispozitiv montat în vehicul** — vehiculul este reținut, șoferul se solicită la fiecare tură | Obligatorie |
+| **CF42** | Lista vehiculelor este administrată de dispecer din interfața web și se sincronizează pe dispozitive. Un vehicul are cel puțin număr de înmatriculare și tip (autoturism sau camion) | Obligatorie |
+| **CF43** | Sistemul compară distanța rezultată din kilometraj cu distanța măsurată prin GPS. O diferență peste un prag configurabil se semnalează ca posibilă perioadă neînregistrată | Opțională |
+| **CF44** | Dacă șoferul introduce un kilometraj mai mic decât cel de la tura precedentă pe același vehicul, aplicația avertizează și cere confirmare, dar nu blochează introducerea | Opțională |
 
 ---
 
@@ -191,6 +221,38 @@ Scenariile sunt formulate în notația *dat fiind / când / atunci*, pentru a pu
 
 ---
 
+### ST13 — Aplicația nu poate modifica înregistrări
+
+> **Dat fiind** un cont cu rol de șofer,
+> **când** se transmite serverului o cerere de modificare sau de ștergere a unei înregistrări, ocolind interfața aplicației,
+> **atunci** serverul răspunde cu `403` și nu modifică nimic.
+
+### ST14 — Corecția păstrează originalul
+
+> **Dat fiind** o înregistrare eronată, corectată de dispecer din interfața web,
+> **când** se consultă istoricul complet,
+> **atunci** sunt vizibile atât valoarea originală, cât și corecția, împreună cu autorul și motivul ei.
+
+### ST15 — Modul „dispozitiv personal"
+
+> **Dat fiind** că aplicația este configurată ca dispozitiv personal, iar șoferul a folosit ieri camionul TM 01 ABC,
+> **când** pornește o tură nouă,
+> **atunci** identitatea șoferului este preluată automat, iar aplicația cere selectarea vehiculului și kilometrajul.
+
+### ST16 — Modul „dispozitiv montat în vehicul"
+
+> **Dat fiind** că aplicația este configurată ca dispozitiv montat în vehicul,
+> **când** pornește o tură nouă,
+> **atunci** vehiculul este preluat automat, iar aplicația cere identificarea șoferului și kilometrajul.
+
+### ST17 — Detectarea perioadei neînregistrate
+
+> **Dat fiind** că la încheierea turei precedente kilometrajul era 240.000, iar la începutul celei curente este 240.180,
+> **când** GPS-ul a înregistrat între timp doar 20 km,
+> **atunci** sistemul semnalează o diferență de 160 km ca posibilă perioadă neînregistrată.
+
+---
+
 ## 5. Trasabilitatea cerințelor
 
 | Cerință | Sursa | Verificată prin |
@@ -204,6 +266,8 @@ Scenariile sunt formulate în notația *dat fiind / când / atunci*, pentru a pu
 | CN2, CN3 | Arhitectura offline-first | ST8, ST9 |
 | CF3, CF4 | Limitarea Activity Recognition (ziua 2, §4.2) | ST12 |
 | CF28–CF32 | Regulamentul 561/2006, art. 6(3) — limita se aplică unor perioade anterioare instalării | ST10, ST11 |
+| CF33–CF37 | Principiul tahografului: înregistrările nu pot fi rescrise de cel evaluat | ST13, ST14 |
+| CF38–CF44 | Practica tahografului real: confirmarea kilometrajului la schimbarea cardului | ST15, ST16, ST17 |
 
 ---
 

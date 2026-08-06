@@ -35,21 +35,18 @@ import ro.upt.tahoapp.data.segmentType
  * Serviciu de tip foreground care primeste pozitiile de la Location API,
  * le salveaza si construieste perioadele de condus / repaus.
  *
- * Atribuirea statisticilor (distanta, viteza maxima) este intarziata deliberat:
- * pana la confirmarea unei tranzitii nu se stie carui segment ii apartin
- * punctele din fereastra de confirmare. Ele sunt tinute intr-un tampon si
- * repartizate abia dupa ce decizia este luata.
+ * Statisticile fiecarui segment (distanta, viteza maxima, numar de puncte)
+ * nu se acumuleaza in memorie, ci se recalculeaza din punctele salvate.
+ * Astfel raman corecte si dupa reatribuirea punctelor din fereastra de
+ * confirmare a unei tranzitii, si sunt vizibile imediat pe ecran.
  */
 class TrackingService : Service() {
-
-    private data class Sample(val time: Long, val distanceMeters: Double, val speedKmh: Double)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var client: FusedLocationProviderClient
     private lateinit var db: AppDatabase
 
     private val tracker = SegmentTracker()
-    private val buffer = mutableListOf<Sample>()
 
     private var openSegment: Segment? = null
     private var lastLocation: Location? = null
@@ -111,27 +108,22 @@ class TrackingService : Service() {
         lastLocation = location
 
         scope.launch {
-            buffer += Sample(time, stepMeters, speedKmh)
-
             val transition = tracker.onSample(time, speedKmh)
+            val previous = openSegment
 
             if (transition != null) {
-                // Punctele dinainte de tranzitie apartin segmentului care se incheie.
-                flushBuffer(before = transition.atMillis)
-                val previous = openSegment
                 closeSegment(previous, transition.atMillis)
-
                 val next = openNewSegment(transition.newState, transition.atMillis)
                 openSegment = next
 
-                // Punctele deja salvate in fereastra de confirmare trec pe noul segment.
+                // Punctele salvate in fereastra de confirmare apartin noului segment.
                 if (previous != null) {
                     db.locationPointDao().reassign(previous.id, next.id, transition.atMillis)
+                    db.segmentDao().recomputeStats(previous.id)
                 }
-            } else {
-                // Punctele mai vechi decat fereastra de confirmare nu mai pot fi reatribuite.
-                flushBuffer(before = time - SegmentTracker.STOP_CONFIRM_MS)
             }
+
+            val current = openSegment
 
             db.locationPointDao().insert(
                 LocationPoint(
@@ -139,31 +131,20 @@ class TrackingService : Service() {
                     latitude = location.latitude,
                     longitude = location.longitude,
                     speedKmh = speedKmh,
+                    stepMeters = stepMeters,
                     accuracyMeters = if (location.hasAccuracy()) location.accuracy else -1f,
                     altitude = if (location.hasAltitude()) location.altitude else 0.0,
                     bearing = if (location.hasBearing()) location.bearing else -1f,
-                    segmentId = openSegment?.id
+                    segmentId = current?.id
                 )
             )
 
+            // Statisticile se recalculeaza din puncte, nu se acumuleaza in memorie:
+            // raman corecte si dupa reatribuire, si apar imediat pe ecran.
+            current?.let { db.segmentDao().recomputeStats(it.id) }
+
             updateNotification()
         }
-    }
-
-    /** Adauga la segmentul curent statisticile punctelor anterioare momentului dat. */
-    private suspend fun flushBuffer(before: Long) {
-        val due = buffer.filter { it.time < before }
-        if (due.isEmpty()) return
-        buffer.removeAll(due)
-
-        val current = openSegment ?: return
-        val updated = current.copy(
-            distanceMeters = current.distanceMeters + due.sumOf { it.distanceMeters },
-            maxSpeedKmh = maxOf(current.maxSpeedKmh, due.maxOf { it.speedKmh }),
-            pointCount = current.pointCount + due.size
-        )
-        db.segmentDao().update(updated)
-        openSegment = updated
     }
 
     /**

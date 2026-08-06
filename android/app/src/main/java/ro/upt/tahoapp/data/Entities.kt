@@ -37,6 +37,7 @@ data class LocationPoint(
     val latitude: Double,
     val longitude: Double,
     val speedKmh: Double,
+    val stepMeters: Double,
     val accuracyMeters: Float,
     val altitude: Double,
     val bearing: Float,
