@@ -37,6 +37,10 @@ interface LocationPointDao {
     @Insert
     suspend fun insert(point: LocationPoint): Long
 
+    /** Muta pe noul segment punctele inregistrate in fereastra de confirmare a tranzitiei. */
+    @Query("UPDATE location_points SET segmentId = :newSegmentId WHERE timeUtc >= :fromUtc AND segmentId = :oldSegmentId")
+    suspend fun reassign(oldSegmentId: Long, newSegmentId: Long, fromUtc: Long)
+
     @Query("SELECT COUNT(*) FROM location_points")
     fun observeCount(): Flow<Int>
 

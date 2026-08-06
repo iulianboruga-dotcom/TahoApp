@@ -1,6 +1,7 @@
 package ro.upt.tahoapp.tracking
 
 import android.app.Notification
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
@@ -26,21 +27,29 @@ import ro.upt.tahoapp.TahoApplication
 import ro.upt.tahoapp.data.AppDatabase
 import ro.upt.tahoapp.data.LocationPoint
 import ro.upt.tahoapp.data.Segment
+import ro.upt.tahoapp.data.SegmentType
 import ro.upt.tahoapp.data.durationMs
 import ro.upt.tahoapp.data.segmentType
-import ro.upt.tahoapp.data.SegmentType
 
 /**
  * Serviciu de tip foreground care primeste pozitiile de la Location API,
  * le salveaza si construieste perioadele de condus / repaus.
+ *
+ * Atribuirea statisticilor (distanta, viteza maxima) este intarziata deliberat:
+ * pana la confirmarea unei tranzitii nu se stie carui segment ii apartin
+ * punctele din fereastra de confirmare. Ele sunt tinute intr-un tampon si
+ * repartizate abia dupa ce decizia este luata.
  */
 class TrackingService : Service() {
+
+    private data class Sample(val time: Long, val distanceMeters: Double, val speedKmh: Double)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var client: FusedLocationProviderClient
     private lateinit var db: AppDatabase
 
     private val tracker = SegmentTracker()
+    private val buffer = mutableListOf<Sample>()
 
     private var openSegment: Segment? = null
     private var lastLocation: Location? = null
@@ -64,7 +73,6 @@ class TrackingService : Service() {
         _isRunning.value = true
 
         scope.launch {
-            // Reia perioada deschisa daca serviciul a fost repornit de sistem.
             openSegment = db.segmentDao().getOpenSegment()
                 ?: openNewSegment(SegmentType.REST, System.currentTimeMillis())
         }
@@ -103,22 +111,26 @@ class TrackingService : Service() {
         lastLocation = location
 
         scope.launch {
+            buffer += Sample(time, stepMeters, speedKmh)
+
             val transition = tracker.onSample(time, speedKmh)
 
             if (transition != null) {
-                closeSegment(openSegment, transition.atMillis)
-                openSegment = openNewSegment(transition.newState, transition.atMillis)
-            }
+                // Punctele dinainte de tranzitie apartin segmentului care se incheie.
+                flushBuffer(before = transition.atMillis)
+                val previous = openSegment
+                closeSegment(previous, transition.atMillis)
 
-            val current = openSegment
-            if (current != null) {
-                val updated = current.copy(
-                    distanceMeters = current.distanceMeters + stepMeters,
-                    maxSpeedKmh = maxOf(current.maxSpeedKmh, speedKmh),
-                    pointCount = current.pointCount + 1
-                )
-                db.segmentDao().update(updated)
-                openSegment = updated
+                val next = openNewSegment(transition.newState, transition.atMillis)
+                openSegment = next
+
+                // Punctele deja salvate in fereastra de confirmare trec pe noul segment.
+                if (previous != null) {
+                    db.locationPointDao().reassign(previous.id, next.id, transition.atMillis)
+                }
+            } else {
+                // Punctele mai vechi decat fereastra de confirmare nu mai pot fi reatribuite.
+                flushBuffer(before = time - SegmentTracker.STOP_CONFIRM_MS)
             }
 
             db.locationPointDao().insert(
@@ -136,6 +148,22 @@ class TrackingService : Service() {
 
             updateNotification()
         }
+    }
+
+    /** Adauga la segmentul curent statisticile punctelor anterioare momentului dat. */
+    private suspend fun flushBuffer(before: Long) {
+        val due = buffer.filter { it.time < before }
+        if (due.isEmpty()) return
+        buffer.removeAll(due)
+
+        val current = openSegment ?: return
+        val updated = current.copy(
+            distanceMeters = current.distanceMeters + due.sumOf { it.distanceMeters },
+            maxSpeedKmh = maxOf(current.maxSpeedKmh, due.maxOf { it.speedKmh }),
+            pointCount = current.pointCount + due.size
+        )
+        db.segmentDao().update(updated)
+        openSegment = updated
     }
 
     /**
@@ -165,7 +193,7 @@ class TrackingService : Service() {
 
     private fun updateNotification() {
         val segment = openSegment ?: return
-        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.notify(
             NOTIFICATION_ID,
             buildNotification(segment.segmentType(), segment.durationMs())
@@ -203,8 +231,7 @@ class TrackingService : Service() {
         val isRunning: StateFlow<Boolean> = _isRunning
 
         fun start(context: Context) {
-            val intent = Intent(context, TrackingService::class.java)
-            context.startForegroundService(intent)
+            context.startForegroundService(Intent(context, TrackingService::class.java))
         }
 
         fun stop(context: Context) {

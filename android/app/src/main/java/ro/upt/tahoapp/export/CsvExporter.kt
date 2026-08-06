@@ -54,8 +54,8 @@ object CsvExporter {
                         s.endUtc?.let { TIMESTAMP.format(Instant.ofEpochMilli(it)) } ?: "in curs",
                         formatDuration(durationMs),
                         durationMs / 60_000,
-                        "%.2f".format(Locale.US, s.distanceMeters / 1000.0),
-                        "%.1f".format(Locale.US, s.maxSpeedKmh),
+                        num(s.distanceMeters / 1000.0, 2),
+                        num(s.maxSpeedKmh, 1),
                         s.pointCount
                     ).joinToString(";") + "\n"
                 )
@@ -76,12 +76,12 @@ object CsvExporter {
                     listOf(
                         p.id,
                         TIMESTAMP.format(Instant.ofEpochMilli(p.timeUtc)),
-                        "%.6f".format(Locale.US, p.latitude),
-                        "%.6f".format(Locale.US, p.longitude),
-                        "%.1f".format(Locale.US, p.speedKmh),
-                        "%.1f".format(Locale.US, p.accuracyMeters),
-                        "%.1f".format(Locale.US, p.altitude),
-                        "%.0f".format(Locale.US, p.bearing),
+                        num(p.latitude, 6),
+                        num(p.longitude, 6),
+                        num(p.speedKmh, 1),
+                        num(p.accuracyMeters.toDouble(), 1),
+                        num(p.altitude, 1),
+                        num(p.bearing.toDouble(), 0),
                         p.segmentId ?: ""
                     ).joinToString(";") + "\n"
                 )
@@ -109,8 +109,16 @@ object CsvExporter {
         )
     }
 
+    /** Durata sub forma HH:MM:SS. */
+    /**
+     * Numar cu virgula zecimala. Excel in setare romaneasca nu recunoaste
+     * punctul zecimal si transforma 28.390934 in 28390934.
+     */
+    private fun num(value: Double, decimals: Int): String =
+        "%.${decimals}f".format(Locale.US, value).replace('.', ',')
+
     fun formatDuration(ms: Long): String {
-        val totalMinutes = ms / 60_000
-        return "%02d:%02d".format(totalMinutes / 60, totalMinutes % 60)
+        val totalSeconds = ms / 1000
+        return "%02d:%02d:%02d".format(totalSeconds / 3600, (totalSeconds / 60) % 60, totalSeconds % 60)
     }
 }
