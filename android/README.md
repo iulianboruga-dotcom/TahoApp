@@ -11,7 +11,17 @@ Prototip funcțional care colectează datele de la Location API, împarte automa
 - generează două fișiere CSV — perioadele și pozițiile brute — care pot fi salvate sau trimise;
 - fișierele generate anterior rămân disponibile pentru descărcare repetată.
 
-## Cum se deschide
+## Instalare
+
+APK-ul se compilează automat pe GitHub la fiecare modificare a codului. Se descarcă direct de pe telefon, fără cont GitHub:
+
+**https://github.com/iulianboruga-dotcom/TahoApp/releases/latest/download/TahoApp.apk**
+
+Aceeași versiune se află și în rădăcina repository-ului, ca `TahoApp.apk`.
+
+La instalare, Android va cere permisiunea de a instala aplicații din surse necunoscute — este normal pentru un APK nedistribuit prin Play Store.
+
+## Dezvoltare locală (opțional)
 
 1. Android Studio → **Open** → selectează folderul `android/`.
 2. La primul sync, Android Studio descarcă Gradle și dependențele.
