@@ -26,6 +26,8 @@ import ro.upt.tahoapp.TahoApplication
 import ro.upt.tahoapp.data.AppDatabase
 import ro.upt.tahoapp.data.LocationPoint
 import ro.upt.tahoapp.data.Segment
+import ro.upt.tahoapp.data.durationMs
+import ro.upt.tahoapp.data.segmentType
 import ro.upt.tahoapp.data.SegmentType
 
 /**
@@ -166,7 +168,7 @@ class TrackingService : Service() {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
         manager.notify(
             NOTIFICATION_ID,
-            buildNotification(segment.segmentType, segment.durationMs())
+            buildNotification(segment.segmentType(), segment.durationMs())
         )
     }
 

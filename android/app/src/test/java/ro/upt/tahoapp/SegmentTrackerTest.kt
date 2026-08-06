@@ -29,9 +29,9 @@ class SegmentTrackerTest {
 
         val transition = tracker.onSample(t0 + 60_000, 50.0)
 
-        assertEquals(SegmentType.DRIVING, transition?.newState)
+        assertEquals(SegmentType.DRIVING, transition!!.newState)
         // Perioada incepe cand a inceput miscarea, nu cand s-a confirmat.
-        assertEquals(t0, transition?.atMillis)
+        assertEquals(t0, transition!!.atMillis)
     }
 
     @Test
@@ -59,8 +59,8 @@ class SegmentTrackerTest {
             time += 10_000
         }
 
-        assertEquals(SegmentType.REST, transition?.newState)
-        assertEquals(stopStart, transition?.atMillis)
+        assertEquals(SegmentType.REST, transition!!.newState)
+        assertEquals(stopStart, transition!!.atMillis)
     }
 
     private fun drivingTracker(): SegmentTracker {

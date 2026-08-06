@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.content.FileProvider
 import ro.upt.tahoapp.data.AppDatabase
+import ro.upt.tahoapp.data.durationMs
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId

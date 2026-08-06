@@ -1,6 +1,7 @@
 package ro.upt.tahoapp.ui
 
 import android.app.Application
+import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,6 +17,7 @@ import java.io.File
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
 
+    private val context: Context = app
     private val db = AppDatabase.get(app)
 
     val segments: StateFlow<List<Segment>> = db.segmentDao().observeAll()
@@ -36,34 +38,46 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         refreshExports()
     }
 
-    fun startTracking() = TrackingService.start(getApplication())
+    fun startTracking() {
+        TrackingService.start(context)
+    }
 
-    fun stopTracking() = TrackingService.stop(getApplication())
+    fun stopTracking() {
+        TrackingService.stop(context)
+    }
 
     fun refreshExports() {
-        _exportFiles.value = CsvExporter.existingFiles(getApplication())
+        _exportFiles.value = CsvExporter.existingFiles(context)
     }
 
-    fun exportSegments() = viewModelScope.launch {
-        val file = CsvExporter.exportSegments(getApplication())
-        refreshExports()
-        _message.value = "Generat: ${file.name}"
-        CsvExporter.share(getApplication(), file)
+    fun exportSegments() {
+        viewModelScope.launch {
+            val file = CsvExporter.exportSegments(context)
+            refreshExports()
+            _message.value = "Generat: ${file.name}"
+            CsvExporter.share(context, file)
+        }
     }
 
-    fun exportPoints() = viewModelScope.launch {
-        val file = CsvExporter.exportPoints(getApplication())
-        refreshExports()
-        _message.value = "Generat: ${file.name}"
-        CsvExporter.share(getApplication(), file)
+    fun exportPoints() {
+        viewModelScope.launch {
+            val file = CsvExporter.exportPoints(context)
+            refreshExports()
+            _message.value = "Generat: ${file.name}"
+            CsvExporter.share(context, file)
+        }
     }
 
-    fun share(file: File) = CsvExporter.share(getApplication(), file)
+    fun share(file: File) {
+        CsvExporter.share(context, file)
+    }
 
-    fun clearData() = viewModelScope.launch {
-        db.segmentDao().deleteAll()
-        db.locationPointDao().deleteAll()
-        _message.value = "Istoricul a fost sters"
+    fun clearData() {
+        viewModelScope.launch {
+            db.segmentDao().deleteAll()
+            db.locationPointDao().deleteAll()
+            _message.value = "Istoricul a fost sters"
+        }
     }
 
     fun consumeMessage() {

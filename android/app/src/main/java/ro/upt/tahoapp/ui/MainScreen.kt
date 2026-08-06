@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import ro.upt.tahoapp.data.Segment
+import ro.upt.tahoapp.data.durationMs
 import ro.upt.tahoapp.export.CsvExporter
 import java.time.Instant
 import java.time.ZoneId

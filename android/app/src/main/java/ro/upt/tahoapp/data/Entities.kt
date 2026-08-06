@@ -19,12 +19,15 @@ data class Segment(
     val distanceMeters: Double = 0.0,
     val maxSpeedKmh: Double = 0.0,
     val pointCount: Int = 0
-) {
-    val segmentType: SegmentType get() = SegmentType.valueOf(type)
+)
 
-    /** Durata in milisecunde; pentru perioada in curs se calculeaza pana la [now]. */
-    fun durationMs(now: Long = System.currentTimeMillis()): Long = (endUtc ?: now) - startUtc
-}
+/** Tipul perioadei, sub forma de enum. */
+fun Segment.segmentType(): SegmentType = SegmentType.valueOf(type)
+
+fun Segment.isDriving(): Boolean = type == SegmentType.DRIVING.name
+
+/** Durata in milisecunde; pentru perioada in curs se calculeaza pana la [now]. */
+fun Segment.durationMs(now: Long = System.currentTimeMillis()): Long = (endUtc ?: now) - startUtc
 
 /** Punct brut primit de la Location API. Se pastreaza pentru analiza ulterioara. */
 @Entity(tableName = "location_points")
