@@ -1,0 +1,48 @@
+package ro.upt.tahoapp.data
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.Query
+import androidx.room.Update
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface SegmentDao {
+
+    @Insert
+    suspend fun insert(segment: Segment): Long
+
+    @Update
+    suspend fun update(segment: Segment)
+
+    @Query("SELECT * FROM segments ORDER BY startUtc DESC")
+    fun observeAll(): Flow<List<Segment>>
+
+    @Query("SELECT * FROM segments ORDER BY startUtc DESC")
+    suspend fun getAll(): List<Segment>
+
+    @Query("SELECT * FROM segments WHERE endUtc IS NULL ORDER BY startUtc DESC LIMIT 1")
+    suspend fun getOpenSegment(): Segment?
+
+    @Query("SELECT * FROM segments WHERE endUtc IS NULL ORDER BY startUtc DESC LIMIT 1")
+    fun observeOpenSegment(): Flow<Segment?>
+
+    @Query("DELETE FROM segments")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface LocationPointDao {
+
+    @Insert
+    suspend fun insert(point: LocationPoint): Long
+
+    @Query("SELECT COUNT(*) FROM location_points")
+    fun observeCount(): Flow<Int>
+
+    @Query("SELECT * FROM location_points ORDER BY timeUtc ASC")
+    suspend fun getAll(): List<LocationPoint>
+
+    @Query("DELETE FROM location_points")
+    suspend fun deleteAll()
+}
