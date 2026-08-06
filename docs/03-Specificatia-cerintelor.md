@@ -81,6 +81,20 @@ TahoApp monitorizează automat timpul de conducere al unui șofer, folosind senz
 | **CF26** | Dispecerul poate consulta istoricul și încălcările unui șofer selectat | Obligatorie |
 | **CF27** | Dispecerul poate exporta datele unei perioade în format CSV | Opțională |
 
+### 2.6. Inițializarea istoricului la prima utilizare
+
+Limitele săptămânală (CF8) și bisăptămânală (CF9) se calculează pe perioade care încep înaintea momentului instalării aplicației. Un șofer care instalează aplicația miercuri nu are înregistrate lunea și marțea, iar despre săptămâna precedentă aplicația nu știe nimic. În consecință, primele două săptămâni de utilizare ar produce contoare subevaluate — exact în situația în care avertizarea este cea mai necesară.
+
+Un tahograf digital nu are această problemă, deoarece cardul de șofer păstrează istoricul ultimelor 28 de zile.
+
+| Cod | Cerință | Prioritate |
+|---|---|---|
+| **CF28** | La prima pornire, aplicația întreabă utilizatorul dacă dorește să introducă orele conduse anterior instalării. Întrebarea admite un răspuns negativ, caz în care aplicația pornește cu contoarele la zero | Obligatorie |
+| **CF29** | Dacă utilizatorul acceptă, aplicația solicită numărul de ore conduse în săptămâna calendaristică curentă și în cea precedentă | Obligatorie |
+| **CF30** | Valorile introduse manual sunt incluse în calculul limitelor săptămânală și bisăptămânală, dar sunt marcate distinct față de timpul măsurat automat | Obligatorie |
+| **CF31** | Atât timp cât istoricul este incomplet — istoric neintrodus și mai puțin de două săptămâni calendaristice de la instalare — aplicația afișează un avertisment că limitele săptămânală și bisăptămânală sunt orientative | Obligatorie |
+| **CF32** | Utilizatorul poate introduce sau corecta ulterior orele anterioare, din ecranul de setări | Opțională |
+
 ---
 
 ## 3. Cerințe nefuncționale
@@ -157,7 +171,19 @@ Scenariile sunt formulate în notația *dat fiind / când / atunci*, pentru a pu
 > **când** aplicația este închisă forțat și repornită,
 > **atunci** sesiunea este regăsită, iar monitorizarea continuă.
 
-### ST10 — Corecția manuală
+### ST10 — Limita bisăptămânală este mai restrictivă decât cea săptămânală
+
+> **Dat fiind** că șoferul a condus 40 de ore în săptămâna precedentă,
+> **când** se calculează timpul disponibil în săptămâna curentă,
+> **atunci** limita afișată este de 50 de ore (90 − 40), nu de 56 de ore.
+
+### ST11 — Refuzul introducerii istoricului
+
+> **Dat fiind** că aplicația este pornită pentru prima dată,
+> **când** utilizatorul refuză introducerea orelor anterioare,
+> **atunci** aplicația pornește cu contoarele la zero și afișează avertismentul privind caracterul orientativ al limitelor săptămânale.
+
+### ST12 — Corecția manuală
 
 > **Dat fiind** că sistemul a detectat automat starea `DRIVING`, dar utilizatorul este pasager,
 > **când** utilizatorul oprește manual înregistrarea,
@@ -176,7 +202,8 @@ Scenariile sunt formulate în notația *dat fiind / când / atunci*, pentru a pu
 | CF10 | Regulamentul 561/2006, art. 6(1) | ST7 |
 | CF13–CF16 | Analiza comparativă (ziua 2, §3.1) | ST2 |
 | CN2, CN3 | Arhitectura offline-first | ST8, ST9 |
-| CF3, CF4 | Limitarea Activity Recognition (ziua 2, §4.2) | ST10 |
+| CF3, CF4 | Limitarea Activity Recognition (ziua 2, §4.2) | ST12 |
+| CF28–CF32 | Regulamentul 561/2006, art. 6(3) — limita se aplică unor perioade anterioare instalării | ST10, ST11 |
 
 ---
 

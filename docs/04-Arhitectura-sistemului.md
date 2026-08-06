@@ -1,0 +1,222 @@
+# Arhitectura sistemului
+
+**Proiect:** TahoApp — aplicație de tip tahograf digital
+**Autor:** Boruga Iulian Constantin
+**Etapa:** Săptămâna 2, ziua 1 — proiectarea arhitecturii generale
+**Data:** 06.07.2026
+
+---
+
+## 1. Scopul documentului
+
+Documentul stabilește structura de ansamblu a sistemului: ce componente există, ce responsabilitate are fiecare, cum comunică între ele și de ce au fost alese aceste tehnologii. Detaliile interne ale aplicației mobile, modelul de date și specificația API sunt tratate în documentele următoare.
+
+Baza o constituie cerințele din `03-Specificatia-cerintelor.md`. Fiecare decizie arhitecturală de aici trebuie să poată fi urmărită până la o cerință.
+
+---
+
+## 2. Contextul sistemului
+
+```mermaid
+flowchart LR
+    Sofer([Șofer]) -->|folosește| TahoApp
+    Dispecer([Dispecer]) -->|consultă| TahoApp
+    TahoApp -->|citește poziția| GNSS[Sateliți GNSS<br/>GPS, Galileo]
+    TahoApp -->|detectează activitatea| ActRec[Activity Recognition<br/>Google Play Services]
+    TahoApp -.->|extensie viitoare| OBD[Adaptor OBD-II<br/>Bluetooth]
+
+    style TahoApp fill:#1F3864,color:#fff
+```
+
+| Actor / sistem | Rol |
+|---|---|
+| **Șofer** | Utilizatorul principal. Conduce vehiculul, consultă timpul rămas, primește avertizări |
+| **Dispecer** | Coordonează mai mulți șoferi. Nu interacționează cu aplicația mobilă |
+| **Sateliți GNSS** | Sursa de poziție și viteză. Nu necesită internet |
+| **Activity Recognition** | Serviciu Google care raportează starea `IN_VEHICLE` |
+| **Adaptor OBD-II** | Sursă alternativă de date, prevăzută arhitectural, neimplementată în prima versiune |
+
+---
+
+## 3. Descompunerea în componente
+
+```mermaid
+flowchart TB
+    subgraph Mobil["Telefonul șoferului"]
+        App[Aplicație Android<br/>Kotlin, Jetpack Compose]
+        Local[(Room<br/>SQLite local)]
+        App <--> Local
+    end
+
+    subgraph Azure["Microsoft Azure"]
+        API[API REST<br/>ASP.NET Core 8]
+        DB[(Azure SQL<br/>Database)]
+        Web[Site web<br/>React + Vite]
+        API <--> DB
+    end
+
+    App -->|HTTPS, JSON<br/>sincronizare în loturi| API
+    Web -->|HTTPS, JSON| API
+    Dispecer([Dispecer]) --> Web
+    Sofer([Șofer]) --> App
+
+    style App fill:#1F3864,color:#fff
+    style API fill:#1F3864,color:#fff
+    style Web fill:#1F3864,color:#fff
+```
+
+| Componentă | Tehnologie | Responsabilitate | Cerințe acoperite |
+|---|---|---|---|
+| **Aplicație Android** | Kotlin, Compose, Room | Detectare, calcul conformitate, notificare, stocare locală | CF1–CF21, CF28–CF32 |
+| **API REST** | ASP.NET Core 8, App Service | Autentificare, primire sesiuni, agregare, expunere date | CF22–CF27 |
+| **Bază de date** | Azure SQL Database | Stocare persistentă centralizată | CF23 |
+| **Site web** | React, Static Web Apps | Vizualizare flotă, istoric, export | CF25–CF27 |
+
+**Observația arhitecturală centrală:** calculul de conformitate se face **în aplicația mobilă**, nu pe server. Serverul recalculează agregatele independent, ca verificare și pentru dashboard, dar nu este niciodată pe calea critică. Consecința e că aplicația rămâne complet funcțională fără internet (CN2), ceea ce nu e o comoditate, ci o cerință: un șofer nu poate rămâne fără avertizarea de pauză pentru că a intrat într-o zonă fără semnal.
+
+---
+
+## 4. Decizii arhitecturale
+
+Fiecare decizie e consemnată cu alternativele luate în calcul și motivul alegerii.
+
+### DA-1. Calculul conformității se execută local, pe dispozitiv
+
+**Alternative:** calcul pe server, cu aplicația ca simplu terminal de afișare.
+
+**Decizie:** calcul local, în modul `domain/rules`.
+
+**Motiv:** dependența de rețea ar face aplicația inutilizabilă exact acolo unde e cel mai necesară — pe drumuri fără acoperire. În plus, latența unei cereri de rețea la fiecare recalculare ar face imposibilă actualizarea continuă a numărătorii inverse. Serverul rămâne sursa de adevăr pentru raportare, nu pentru avertizare.
+
+**Consecință:** logica de reguli trebuie să fie deterministă și testabilă izolat, pentru că nu poate fi corectată printr-o actualizare de server.
+
+### DA-2. Sincronizare în loturi, nu în timp real
+
+**Alternative:** transmiterea fiecărei poziții pe măsură ce apare; conexiune permanentă WebSocket.
+
+**Decizie:** aplicația acumulează local și trimite loturi de sesiuni când există conexiune, prin `WorkManager`.
+
+**Motiv:** transmiterea continuă ar consuma baterie și date mobile fără niciun beneficiu — dispecerul nu are nevoie de poziție la secundă. Sincronizarea la interval permite și repornirea aplicației fără pierdere de date.
+
+**Consecință:** operațiunea de sincronizare trebuie să fie **idempotentă** — retrimiterea aceluiași lot, după o întrerupere de rețea, nu are voie să dubleze înregistrările.
+
+**Mecanismul de idempotență**, în trei piese:
+
+1. **Identificator generat pe client.** Fiecare sesiune primește un `UUID` în momentul creării locale, nu la înregistrarea pe server. Un contor incremental nu ar funcționa, pentru că s-ar ciocni între dispozitive.
+2. **Upsert pe server.** Constrângere de unicitate pe `UUID`. Dacă înregistrarea nu există, se inserează; dacă există, se actualizează. Retrimiterea aceluiași lot nu produce înregistrări noi.
+3. **Contor de versiune.** O sesiune poate fi sincronizată cât este încă deschisă (`endUtc` nul) și retrimisă după închidere. Câmpul `revision`, incrementat la fiecare modificare locală, permite serverului să respingă un lot întârziat care ar suprascrie date mai noi: se acceptă doar dacă `revision` primit este strict mai mare decât cel stocat.
+
+Clientul marchează local sesiunile ca sincronizate **numai după primirea confirmării**, care conține lista identificatorilor acceptați. Dacă răspunsul se pierde, sesiunile rămân nemarcate și se retrimit la următoarea ocazie — fără efect advers.
+
+### DA-3. Sursa de date despre vehicul este abstractizată
+
+**Alternative:** legarea directă a codului de `FusedLocationProviderClient`.
+
+**Decizie:** interfața `VehicleDataSource`, cu implementarea `PhoneSensorSource` în prima versiune și `ObdBluetoothSource` prevăzută ulterior.
+
+**Motiv:** conectarea directă la tahograful vehiculului nu este fezabilă — necesită un kit de dezvoltare licențiat de producător și un card de societate. Adaptorul OBD-II rămâne o extensie realistă, iar abstractizarea o face posibilă fără rescriere.
+
+### DA-4. ASP.NET Core pe Azure App Service, nu funcții serverless
+
+**Alternative:** Azure Functions, containere pe Container Apps.
+
+**Decizie:** aplicație web clasică pe App Service.
+
+**Motiv:** volumul de trafic e mic și previzibil, iar App Service e cel mai simplu de configurat și de depanat. Funcțiile serverless ar introduce latență la pornirea la rece, fără beneficii la această scară. Contul Azure for Students acoperă costul.
+
+### DA-5. Baza de date relațională
+
+**Alternative:** Cosmos DB, stocare NoSQL.
+
+**Decizie:** Azure SQL Database.
+
+**Motiv:** datele sunt intrinsec relaționale — șoferi, vehicule, sesiuni, agregate — iar interogările necesare sunt agregări pe intervale de timp, la care SQL e potrivit. Nu există cerință de scalare orizontală care să justifice altceva.
+
+### DA-6. Timpul se stochează și se calculează exclusiv în UTC
+
+**Alternative:** stocarea în ora locală a dispozitivului; stocarea cu fus orar atașat fiecărei înregistrări.
+
+**Decizie:** toate marcajele de timp sunt milisecunde de la epoca Unix, deci UTC. Conversia la ora locală se face **numai la afișare**.
+
+**Motiv:** este soluția impusă și tahografelor digitale, care înregistrează obligatoriu în UTC. Un vehicul de transport internațional traversează mai multe fusuri într-o singură zi de condus; dacă marcajele ar fi în ora locală, o perioadă care începe în România și se termină în Ungaria ar avea durată calculată greșit cu o oră. Trecerea la ora de vară ar produce, de două ori pe an, perioade de durată negativă sau dublată.
+
+**Consecință asupra regulii săptămânale.** Regulamentul definește săptămâna ca intervalul de luni 00:00 până duminică 24:00. Măsurată în UTC — la fel ca la tahograful real — granița cade în România **luni la ora 03:00 locală** vara și 02:00 iarna. Contorul săptămânal se resetează la acel moment, nu la miezul nopții locale.
+
+Comportamentul este corect, dar contraintuitiv pentru utilizator. Interfața trebuie să indice explicit că perioadele de referință sunt calculate în UTC, iar orele afișate sunt convertite local.
+
+---
+
+## 5. Fluxul principal
+
+```mermaid
+sequenceDiagram
+    participant S as Senzori
+    participant T as TrackingService
+    participant R as Room
+    participant M as RuleEngine561
+    participant N as Notificări
+    participant W as WorkManager
+    participant A as API Azure
+
+    S->>T: poziție (10 s)
+    T->>T: detectare stare
+    T->>R: salvare activitate
+    R->>M: activități recente
+    M->>M: recalculare limite
+    M->>N: prag atins?
+    N-->>S: avertizare șofer
+    Note over W,A: independent de fluxul de mai sus
+    W->>R: citește sesiuni nesincronizate
+    W->>A: POST /api/sessions/sync
+    A-->>W: confirmare
+    W->>R: marchează sincronizat
+```
+
+Se observă cele două bucle independente: bucla de **timp real**, care nu atinge niciodată rețeaua, și bucla de **sincronizare**, care poate eșua sau întârzia oricât fără să afecteze funcționarea.
+
+---
+
+## 6. Atribute de calitate și cum sunt susținute
+
+| Cerință | Mecanism arhitectural |
+|---|---|
+| **CN1** — consum de baterie sub 8%/oră | Interval GPS adaptiv; GPS oprit în starea `REST`; sincronizare grupată, nu continuă |
+| **CN2** — funcționare fără internet | DA-1: calculul nu traversează rețeaua |
+| **CN3** — persistență la închidere forțată | Scriere imediată în Room; perioada în curs are `endUtc` nul și se reia la repornire |
+| **CN4** — recalculare sub 100 ms | Motor de reguli pur în memorie, fără I/O; agregate precalculate pe zi |
+| **CN5** — sincronizare în 60 s | `WorkManager` cu declanșator pe disponibilitatea rețelei |
+| **CN7** — securitate | HTTPS obligatoriu; JWT cu durată limitată; parole stocate ca amprentă |
+| **CN9** — testabilitate | `RuleEngine561` fără dependențe Android, testabil pe JVM |
+
+---
+
+## 7. Desfășurarea pe Azure
+
+| Serviciu | Plan | Rol |
+|---|---|---|
+| App Service | B1 | Găzduiește API-ul |
+| Azure SQL Database | Basic | Baza de date |
+| Static Web Apps | Free | Site-ul React, cu livrare continuă din GitHub |
+| Application Insights | Free | Jurnalizare și diagnosticare |
+
+Livrarea se face prin GitHub Actions, la fiecare modificare a ramurii principale — același mecanism folosit deja pentru compilarea aplicației Android.
+
+---
+
+## 8. Riscuri arhitecturale
+
+| Risc | Impact | Atenuare |
+|---|---|---|
+| Sistemul de operare oprește serviciul de monitorizare | Pierdere de date, contoare greșite | Serviciu foreground cu notificare permanentă; instrucțiuni de excludere din optimizarea bateriei; `START_STICKY` |
+| Ceasul dispozitivului este modificat manual | Perioade cu durate absurde | Marcaje de timp stocate în UTC; verificarea continuității; comparație cu ora primită de la GNSS |
+| Sincronizare dublă a acelorași sesiuni | Ore contorizate de două ori | DA-2: identificator unic generat pe client, operațiune idempotentă pe server |
+| Contul Azure for Students expiră | Serverul devine indisponibil | Aplicația funcționează integral offline; doar dashboard-ul web e afectat |
+
+---
+
+## 9. Ce urmează
+
+- **ziua 2** — arhitectura internă a aplicației Android: straturi, module, dependențe
+- **ziua 3** — modelul de date, local și central
+- **ziua 4** — specificația API, inclusiv contractul de sincronizare idempotentă
+- **ziua 5** — structura repository-ului și verificarea trasabilității cerințelor
