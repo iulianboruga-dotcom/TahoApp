@@ -4,7 +4,6 @@ on:
   push:
     branches: [ main ]
     paths-ignore:
-      - 'TahoApp.apk'
       - '**/*.md'
       - '**/*.xlsx'
   workflow_dispatch:
@@ -44,20 +43,8 @@ jobs:
         working-directory: android
         run: gradle test --no-daemon
 
-      - name: Muta APK-ul in radacina repository-ului
+      - name: Redenumeste APK-ul
         run: cp android/app/build/outputs/apk/debug/app-debug.apk TahoApp.apk
-
-      - name: Publica APK-ul in repository
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add -f TahoApp.apk
-          if git diff --staged --quiet; then
-            echo "APK-ul nu s-a schimbat, nu se face commit."
-          else
-            git commit -m "APK compilat automat [skip ci]"
-            git push
-          fi
 
       - name: Publica APK-ul in sectiunea Releases
         uses: softprops/action-gh-release@v2
