@@ -36,11 +36,34 @@ data class RestAnalysisResult(
     /** De cat timp nu a mai avut loc un repaus saptamanal. */
     val sinceLastWeeklyRest: Duration?,
 
+    /** Datoriile de repaus rezultate din repausurile saptamanale reduse. */
+    val compensations: List<WeeklyRestCompensation>,
+
     val violations: List<Violation>
 ) {
     val reducedDailyRestsRemaining: Int
         get() = (RegulationLimits.REDUCED_DAILY_RESTS_MAX - reducedDailyRestsUsed)
             .coerceAtLeast(0)
+
+    /** Compensarile inca neachitate. */
+    val pendingCompensations: List<WeeklyRestCompensation>
+        get() = compensations.filterNot { it.isCompensated }
+
+    /** Totalul de repaus datorat. */
+    val compensationOwed: Duration
+        get() = pendingCompensations.fold(Duration.ZERO) { total, c -> total + c.deficit }
+
+    /**
+     * Cea mai lunga perioada neintrerupta de repaus de care are nevoie soferul
+     * pentru a achita o datorie. Compensarea se ia in bloc, deci datoriile nu
+     * se cumuleaza intr-un singur repaus: conteaza cea mai mare.
+     */
+    val longestRequiredRestBlock: Duration
+        get() = pendingCompensations.maxOfOrNull { it.requiredRestBlock } ?: Duration.ZERO
+
+    /** Cel mai apropiat termen de achitare. */
+    val nearestCompensationDeadline: Instant?
+        get() = pendingCompensations.minOfOrNull { it.deadline }
 }
 
 /**
@@ -56,10 +79,10 @@ data class RestAnalysisResult(
  *   inceapa cel tarziu dupa sase perioade de 24 de ore de la sfarsitul
  *   celui anterior.
  *
- * Ce nu verifica, deliberat: compensarea repausurilor saptamanale reduse, care
- * se poate face pana la sfarsitul celei de-a treia saptamani urmatoare si
- * depinde de intentia soferului, nu de datele masurate. Este consemnata ca
- * limitare cunoscuta in documentatie.
+ * Calculeaza si datoria de repaus lasata de un repaus saptamanal redus, cu
+ * termenul pana la care trebuie achitata. Detectarea achitarii ramane o
+ * aproximare, pentru ca regulamentul cere ca soferul sa desemneze perioada
+ * compensatorie, iar aceasta intentie nu se poate masura.
  */
 object RestAnalyzer {
 
@@ -138,15 +161,72 @@ object RestAnalyzer {
             }
         }
 
+        val compensations = buildCompensations(rests, now)
+
         return RestAnalysisResult(
             restPeriods = rests,
             reducedDailyRestsUsed = reducedUsed,
             lastDailyRestEnd = rests.lastOrNull { !it.isWeekly }?.end,
             lastWeeklyRestEnd = lastWeeklyEnd,
             sinceLastWeeklyRest = sinceWeekly,
+            compensations = compensations,
             violations = violations
         )
     }
+
+    /**
+     * Determina datoriile de repaus lasate de repausurile saptamanale reduse
+     * si incearca sa stabileasca daca au fost achitate.
+     *
+     * Detectarea achitarii este o aproximare asumata: regulamentul cere ca
+     * soferul sa **desemneze** perioada compensatorie, ceea ce niciun senzor
+     * nu poate afla. Se considera achitata o datorie daca, inainte de termen,
+     * a existat un repaus neintrerupt de cel putin [WeeklyRestCompensation.requiredRestBlock].
+     * Aplicatia semnaleaza situatia; decizia formala ramane a soferului.
+     */
+    private fun buildCompensations(
+        rests: List<RestPeriod>,
+        now: Instant
+    ): List<WeeklyRestCompensation> = weeklyRests(rests)
+        .filter { it.duration < RegulationLimits.WEEKLY_REST_REGULAR }
+        .map { reduced ->
+            val deficit = RegulationLimits.WEEKLY_REST_REGULAR.minus(reduced.duration)
+
+            // "Inainte de sfarsitul celei de-a treia saptamani urmatoare"
+            var week = CalendarWeek.containing(reduced.start)
+            repeat(3) { week = week.next() }
+            val deadline = week.end
+
+            val requiredBlock = deficit.plus(RegulationLimits.DAILY_REST_REDUCED)
+            val payment = rests.firstOrNull { candidate ->
+                candidate.start.isAfter(reduced.end ?: now) &&
+                    candidate.start.isBefore(deadline) &&
+                    candidate.duration >= requiredBlock
+            }
+
+            WeeklyRestCompensation(
+                reducedRestStart = reduced.start,
+                reducedRestDuration = reduced.duration,
+                deficit = deficit,
+                deadline = deadline,
+                compensatedAt = payment?.end ?: payment?.let { now }
+            )
+        }
+
+    /**
+     * Repausul saptamanal al fiecarei saptamani calendaristice.
+     *
+     * Se ia cel mai lung repaus de peste 24 de ore din saptamana respectiva.
+     * Fara aceasta restrictie, un bloc compensator de 30 de ore ar fi socotit
+     * el insusi drept repaus saptamanal redus si ar genera o noua datorie, in
+     * cascada: achitarea unei datorii ar crea alta, la nesfarsit.
+     */
+    private fun weeklyRests(rests: List<RestPeriod>): List<RestPeriod> = rests
+        .filter { it.isWeekly }
+        .groupBy { CalendarWeek.containing(it.start).start }
+        .values
+        .mapNotNull { inWeek -> inWeek.maxByOrNull { it.duration } }
+        .sortedBy { it.start }
 
     private fun classify(length: Duration): RestKind? = when {
         length >= RegulationLimits.WEEKLY_REST_REGULAR -> RestKind.WEEKLY_REGULAR

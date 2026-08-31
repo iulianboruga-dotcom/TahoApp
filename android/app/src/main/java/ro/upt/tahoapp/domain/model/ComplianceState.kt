@@ -35,8 +35,21 @@ data class ComplianceState(
     /** Adevarat cat timp istoricul anterior instalarii nu a fost declarat. */
     val weeklyFiguresApproximate: Boolean,
 
+    /** Repaus datorat pentru repausurile saptamanale reduse; zero daca nu exista. */
+    val restCompensationOwed: Duration = Duration.ZERO,
+
+    /**
+     * Cea mai lunga perioada neintrerupta de repaus necesara pentru a achita
+     * o datorie. Include cele 9 ore de care compensarea trebuie sa fie atasata.
+     */
+    val restCompensationBlock: Duration = Duration.ZERO,
+
+    /** Termenul cel mai apropiat de achitare a unei datorii de repaus. */
+    val restCompensationDeadline: Instant? = null,
+
     val violations: List<Violation>
 ) {
+    val hasRestDebt: Boolean get() = restCompensationOwed > Duration.ZERO
     /**
      * Cat mai poate conduce efectiv, tinand cont de toate limitele simultan.
      *

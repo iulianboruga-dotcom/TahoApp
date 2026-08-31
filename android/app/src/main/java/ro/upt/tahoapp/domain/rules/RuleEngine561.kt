@@ -60,6 +60,10 @@ class RuleEngine561 : ComplianceCalculator {
             // contoarele saptamanale sunt subevaluate (CF31).
             weeklyFiguresApproximate = !carriedOver.declared,
 
+            restCompensationOwed = rest.compensationOwed,
+            restCompensationBlock = rest.longestRequiredRestBlock,
+            restCompensationDeadline = rest.nearestCompensationDeadline,
+
             violations = (continuous.violations + limits.violations + rest.violations)
                 .sortedBy { it.occurredAt }
         )
