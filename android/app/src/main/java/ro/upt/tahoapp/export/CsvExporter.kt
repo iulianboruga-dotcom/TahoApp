@@ -27,7 +27,7 @@ import java.util.Locale
 object CsvExporter {
 
     /** Excel recunoaste codificarea UTF-8 doar daca fisierul incepe cu acest marcaj. */
-    private const val BOM = "﻿"
+    private const val BOM = "\uFEFF"
 
     private val TIMESTAMP = DateTimeFormatter
         .ofPattern("yyyy-MM-dd HH:mm:ss")
