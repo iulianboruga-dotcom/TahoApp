@@ -4,16 +4,21 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import ro.upt.tahoapp.data.local.EventDao
+import ro.upt.tahoapp.data.local.EventEntity
 
 @Database(
-    entities = [Segment::class, LocationPoint::class],
-    version = 2,
+    entities = [Segment::class, LocationPoint::class, EventEntity::class],
+    version = 3,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
 
     abstract fun segmentDao(): SegmentDao
     abstract fun locationPointDao(): LocationPointDao
+
+    /** Jurnalul de evenimente — sursa de adevar, conform deciziei DA-7. */
+    abstract fun eventDao(): EventDao
 
     companion object {
         @Volatile

@@ -1,0 +1,12 @@
+# Normalizeaza terminatiile de linie: in depozit se stocheaza LF,
+# in copia de lucru de pe Windows se folosesc terminatiile locale.
+# Fara aceasta setare, git avertizeaza la fiecare fisier despre conversia LF/CRLF.
+* text=auto eol=lf
+
+# Fisiere binare, lasate neatinse
+*.xlsx binary
+*.docx binary
+*.pdf  binary
+*.apk  binary
+*.png  binary
+*.jpg  binary
