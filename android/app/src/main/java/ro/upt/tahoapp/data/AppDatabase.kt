@@ -8,13 +8,12 @@ import ro.upt.tahoapp.data.local.EventDao
 import ro.upt.tahoapp.data.local.EventEntity
 
 @Database(
-    entities = [Segment::class, LocationPoint::class, EventEntity::class],
-    version = 3,
+    entities = [LocationPoint::class, EventEntity::class],
+    version = 4,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
 
-    abstract fun segmentDao(): SegmentDao
     abstract fun locationPointDao(): LocationPointDao
 
     /** Jurnalul de evenimente — sursa de adevar, conform deciziei DA-7. */

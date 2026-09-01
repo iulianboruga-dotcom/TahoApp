@@ -9,7 +9,8 @@ import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import ro.upt.tahoapp.data.AppDatabase
-import ro.upt.tahoapp.data.durationMs
+import ro.upt.tahoapp.domain.model.Activity
+import ro.upt.tahoapp.domain.model.DriverStatus
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
@@ -48,37 +49,55 @@ object CsvExporter {
 
     // ------------------------------------------------------------------ export
 
-    suspend fun exportSegments(context: Context): ExportResult {
-        val segments = AppDatabase.get(context).segmentDao().getAll().sortedBy { it.startUtc }
-        val now = System.currentTimeMillis()
+    /**
+     * Exporta perioadele de activitate.
+     *
+     * Perioadele nu se mai citesc dintr-un tabel: sunt proiectia jurnalului de
+     * evenimente, calculata inainte de apel. Distanta si viteza maxima se obtin
+     * interogand pozitiile care cad in intervalul fiecarei perioade.
+     */
+    suspend fun exportActivities(context: Context, activities: List<Activity>): ExportResult {
+        val dao = AppDatabase.get(context).locationPointDao()
+        val now = Instant.now()
 
         val sb = StringBuilder(BOM)
-        sb.append("id;tip;inceput;sfarsit;durata;durata_minute;distanta_km;viteza_max_kmh;puncte\n")
-        segments.forEach { s ->
-            val durationMs = s.durationMs(now)
+        sb.append("nr;stare;inceput;sfarsit;durata;durata_minute;distanta_km;viteza_max_kmh;puncte\n")
+
+        activities.sortedBy { it.start }.forEachIndexed { index, activity ->
+            val end = activity.end ?: now
+            val stats = dao.statsBetween(activity.start.toEpochMilli(), end.toEpochMilli())
+            val durationMs = activity.duration(now).toMillis()
+
             sb.append(
                 listOf(
-                    s.id,
-                    if (s.type == "DRIVING") "Condus" else "Repaus",
-                    TIMESTAMP.format(Instant.ofEpochMilli(s.startUtc)),
-                    s.endUtc?.let { TIMESTAMP.format(Instant.ofEpochMilli(it)) } ?: "in curs",
+                    index + 1,
+                    activity.status.romanianLabel(),
+                    TIMESTAMP.format(activity.start),
+                    activity.end?.let { TIMESTAMP.format(it) } ?: "in curs",
                     formatDuration(durationMs),
                     durationMs / 60_000,
-                    num(s.distanceMeters / 1000.0, 2),
-                    num(s.maxSpeedKmh, 1),
-                    s.pointCount
+                    num(stats.distanceMeters / 1000.0, 2),
+                    num(stats.maxSpeedKmh, 1),
+                    stats.pointCount
                 ).joinToString(";")
             ).append("\n")
         }
 
-        return write(context, "TahoApp-perioade-${FILE_STAMP.format(Instant.now())}.csv", sb.toString())
+        return write(context, "TahoApp-activitati-${FILE_STAMP.format(Instant.now())}.csv", sb.toString())
+    }
+
+    private fun DriverStatus.romanianLabel(): String = when (this) {
+        DriverStatus.DRIVING -> "Condus"
+        DriverStatus.WORK -> "Alta munca"
+        DriverStatus.AVAILABILITY -> "Disponibil"
+        DriverStatus.REST -> "Repaus"
     }
 
     suspend fun exportPoints(context: Context): ExportResult {
         val points = AppDatabase.get(context).locationPointDao().getAll()
 
         val sb = StringBuilder(BOM)
-        sb.append("id;timp;latitudine;longitudine;viteza_kmh;pas_m;precizie_m;altitudine_m;directie;id_perioada\n")
+        sb.append("id;timp;latitudine;longitudine;viteza_kmh;pas_m;precizie_m;altitudine_m;directie\n")
         points.forEach { p ->
             sb.append(
                 listOf(
@@ -90,8 +109,7 @@ object CsvExporter {
                     num(p.stepMeters, 1),
                     num(p.accuracyMeters.toDouble(), 1),
                     num(p.altitude, 1),
-                    num(p.bearing.toDouble(), 0),
-                    p.segmentId ?: ""
+                    num(p.bearing.toDouble(), 0)
                 ).joinToString(";")
             ).append("\n")
         }

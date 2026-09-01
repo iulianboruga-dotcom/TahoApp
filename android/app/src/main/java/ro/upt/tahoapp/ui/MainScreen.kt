@@ -10,14 +10,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -30,9 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -40,17 +41,41 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.delay
-import ro.upt.tahoapp.data.Segment
-import ro.upt.tahoapp.data.durationMs
-import ro.upt.tahoapp.export.CsvExporter
+import ro.upt.tahoapp.domain.model.Activity
+import ro.upt.tahoapp.domain.model.ComplianceState
+import ro.upt.tahoapp.domain.model.DriverStatus
+import ro.upt.tahoapp.domain.model.LimitKind
+import ro.upt.tahoapp.domain.rules.RegulationLimits
+import java.io.File
+import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 private val TIME_FORMAT = DateTimeFormatter.ofPattern("dd.MM  HH:mm:ss").withZone(ZoneId.systemDefault())
+
 private val DRIVING_COLOR = Color(0xFF2E7D32)
+private val WORK_COLOR = Color(0xFFEF6C00)
+private val AVAILABILITY_COLOR = Color(0xFF6A1B9A)
 private val REST_COLOR = Color(0xFF1565C0)
+private val ALERT_COLOR = Color(0xFFC62828)
+
+private fun DriverStatus.color(): Color = when (this) {
+    DriverStatus.DRIVING -> DRIVING_COLOR
+    DriverStatus.WORK -> WORK_COLOR
+    DriverStatus.AVAILABILITY -> AVAILABILITY_COLOR
+    DriverStatus.REST -> REST_COLOR
+}
+
+private fun Duration.hhmm(): String {
+    val minutes = coerceAtLeast(Duration.ZERO).toMinutes()
+    return "%d:%02d".format(minutes / 60, minutes % 60)
+}
+
+private fun Duration.hhmmss(): String {
+    val seconds = coerceAtLeast(Duration.ZERO).seconds
+    return "%02d:%02d:%02d".format(seconds / 3600, (seconds / 60) % 60, seconds % 60)
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -58,22 +83,15 @@ fun MainScreen(
     viewModel: MainViewModel,
     onRequestPermissions: () -> Unit
 ) {
-    val segments by viewModel.segments.collectAsState()
+    val compliance by viewModel.compliance.collectAsState()
+    val activities by viewModel.activities.collectAsState()
     val isRunning by viewModel.isRunning.collectAsState()
-    val pointCount by viewModel.pointCount.collectAsState()
     val exportFiles by viewModel.exportFiles.collectAsState()
+    val eventCount by viewModel.eventCount.collectAsState()
+    val pointCount by viewModel.pointCount.collectAsState()
     val message by viewModel.message.collectAsState()
 
     val snackbar = remember { SnackbarHostState() }
-
-    // Ceas care reimprospateaza durata perioadei in curs.
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            now = System.currentTimeMillis()
-            delay(1000)
-        }
-    }
 
     LaunchedEffect(message) {
         message?.let {
@@ -83,120 +101,93 @@ fun MainScreen(
     }
 
     Scaffold(
-        topBar = { TopAppBar(title = { Text("TahoApp - prototip") }) },
+        topBar = { TopAppBar(title = { Text("TahoApp") }) },
         snackbarHost = { SnackbarHost(snackbar) }
     ) { padding ->
-        Column(
+        LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
                 .padding(horizontal = 16.dp)
         ) {
-            CurrentStatusCard(segments.firstOrNull { it.endUtc == null }, isRunning, now)
+            item { StatusCard(compliance, isRunning) }
 
-            Spacer(Modifier.height(12.dp))
+            item { Spacer(Modifier.height(12.dp)) }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = {
+            item { StatusSelector(compliance?.currentStatus) { viewModel.setStatus(it) } }
+
+            item { Spacer(Modifier.height(16.dp)) }
+
+            compliance?.let { state ->
+                item { LimitsPanel(state) }
+                if (state.hasRestDebt) {
+                    item { RestDebtCard(state) }
+                }
+                if (state.hasViolations) {
+                    item { ViolationsCard(state) }
+                }
+            }
+
+            item { Spacer(Modifier.height(16.dp)) }
+
+            item {
+                Controls(
+                    isRunning = isRunning,
+                    onToggle = {
                         if (isRunning) viewModel.stopTracking() else {
                             onRequestPermissions()
                             viewModel.startTracking()
                         }
                     },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(if (isRunning) "Opreste" else "Porneste")
-                }
-                OutlinedButton(onClick = { viewModel.exportSegments() }, modifier = Modifier.weight(1f)) {
-                    Text("CSV perioade")
-                }
+                    onExportActivities = { viewModel.exportActivities() },
+                    onExportPoints = { viewModel.exportPoints() }
+                )
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { viewModel.exportPoints() }, modifier = Modifier.weight(1f)) {
-                    Text("CSV pozitii")
-                }
-                TextButton(onClick = { viewModel.clearData() }, modifier = Modifier.weight(1f)) {
-                    Text("Sterge istoricul")
-                }
+            item {
+                Text(
+                    "$eventCount evenimente  |  $pointCount pozitii  |  ${activities.size} perioade",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(vertical = 6.dp)
+                )
+                HorizontalDivider()
             }
 
-            Text(
-                text = "$pointCount pozitii inregistrate  |  ${segments.size} perioade",
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(vertical = 4.dp)
-            )
+            item {
+                Text(
+                    "Istoric",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(vertical = 8.dp)
+                )
+            }
 
-            HorizontalDivider()
-
-            LazyColumn(modifier = Modifier.weight(1f)) {
+            if (activities.isEmpty()) {
                 item {
                     Text(
-                        "Istoric",
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.padding(vertical = 8.dp)
+                        "Nicio inregistrare. Apasa Porneste si condu cateva minute.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(vertical = 16.dp)
                     )
                 }
+            }
 
-                if (segments.isEmpty()) {
-                    item {
-                        Text(
-                            "Nicio inregistrare inca. Apasa Porneste si condu cateva minute.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.padding(vertical = 16.dp)
-                        )
-                    }
-                }
+            items(activities.sortedByDescending { it.start }) { activity ->
+                ActivityRow(activity, compliance?.evaluatedAt ?: Instant.now())
+            }
 
-                items(segments) { segment -> SegmentRow(segment, now) }
-
-                if (exportFiles.isNotEmpty()) {
-                    item {
-                        Column(modifier = Modifier.padding(top = 20.dp, bottom = 4.dp)) {
-                            Text("Fisiere generate", style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                "Salvate si in folderul Descarcari al telefonului",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-                    }
-                    items(exportFiles) { file ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(file.name, style = MaterialTheme.typography.bodyMedium)
-                                Text(
-                                    "${file.length() / 1024} KB",
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                            }
-                            TextButton(onClick = { viewModel.open(file) }) { Text("Deschide") }
-                            TextButton(onClick = { viewModel.share(file) }) { Text("Trimite") }
-                        }
-                        HorizontalDivider(color = Color.LightGray.copy(alpha = 0.4f))
-                    }
-                }
+            if (exportFiles.isNotEmpty()) {
+                item { ExportSection(exportFiles, viewModel) }
             }
         }
     }
 }
 
+/* ----------------------------------------------------------------- starea */
+
 @Composable
-private fun CurrentStatusCard(open: Segment?, isRunning: Boolean, now: Long) {
-    val driving = open?.type == "DRIVING"
-    val color = when {
-        !isRunning -> Color.Gray
-        driving -> DRIVING_COLOR
-        else -> REST_COLOR
-    }
-    val label = when {
-        !isRunning -> "Oprit"
-        driving -> "CONDUC"
-        else -> "REPAUS"
-    }
+private fun StatusCard(state: ComplianceState?, isRunning: Boolean) {
+    val status = state?.currentStatus ?: DriverStatus.REST
+    val color = if (isRunning) status.color() else Color.Gray
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -207,20 +198,165 @@ private fun CurrentStatusCard(open: Segment?, isRunning: Boolean, now: Long) {
             modifier = Modifier.fillMaxWidth().padding(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text(label, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
             Text(
-                text = if (open != null && isRunning) {
-                    CsvExporter.formatDuration(open.durationMs(now))
-                } else "--:--",
+                text = if (isRunning) status.label().uppercase() else "OPRIT",
                 color = Color.White,
-                fontSize = 44.sp,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold
+            )
+
+            val elapsed = state?.let { Duration.between(it.currentStatusSince, it.evaluatedAt) }
+            Text(
+                text = if (isRunning && elapsed != null) elapsed.hhmmss() else "--:--:--",
+                color = Color.White,
+                fontSize = 42.sp,
                 fontFamily = FontFamily.Monospace
             )
-            if (open != null && isRunning) {
+
+            if (isRunning && state != null) {
+                Spacer(Modifier.height(6.dp))
                 Text(
-                    "de la ${TIME_FORMAT.format(Instant.ofEpochMilli(open.startUtc))}",
-                    color = Color.White.copy(alpha = 0.85f),
-                    fontSize = 12.sp
+                    text = "Mai poti conduce ${state.remainingEffective.hhmm()} — ${state.bindingLimit.explain()}",
+                    color = Color.White.copy(alpha = 0.9f),
+                    fontSize = 13.sp
+                )
+            }
+        }
+    }
+}
+
+private fun LimitKind.explain(): String = when (this) {
+    LimitKind.CONTINUOUS -> "pana la pauza obligatorie"
+    LimitKind.DAILY -> "limita zilnica"
+    LimitKind.WEEKLY -> "limita saptamanala"
+    LimitKind.BIWEEKLY -> "limita pe doua saptamani"
+}
+
+@Composable
+private fun StatusSelector(current: DriverStatus?, onSelect: (DriverStatus) -> Unit) {
+    Column {
+        Text(
+            "Starea curenta",
+            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.padding(bottom = 6.dp)
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            DriverStatus.entries.forEach { status ->
+                val selected = status == current
+                Button(
+                    onClick = { onSelect(status) },
+                    modifier = Modifier.weight(1f),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(4.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (selected) status.color() else Color.LightGray.copy(alpha = 0.4f),
+                        contentColor = if (selected) Color.White else Color.DarkGray
+                    )
+                ) {
+                    Text(status.shortLabel(), fontSize = 11.sp)
+                }
+            }
+        }
+    }
+}
+
+private fun DriverStatus.shortLabel(): String = when (this) {
+    DriverStatus.DRIVING -> "Condus"
+    DriverStatus.WORK -> "Munca"
+    DriverStatus.AVAILABILITY -> "Disp."
+    DriverStatus.REST -> "Repaus"
+}
+
+/* ---------------------------------------------------------------- limite */
+
+@Composable
+private fun LimitsPanel(state: ComplianceState) {
+    Column {
+        LimitBar(
+            "Condus continuu",
+            state.continuousDriving,
+            RegulationLimits.CONTINUOUS_DRIVING_MAX,
+            state.remainingContinuous
+        )
+        LimitBar("Astazi", state.dailyDriving, state.dailyLimit, state.remainingDaily)
+        LimitBar(
+            "Saptamana aceasta",
+            state.weeklyDriving,
+            RegulationLimits.WEEKLY_DRIVING_MAX,
+            state.remainingWeekly
+        )
+        LimitBar(
+            "Doua saptamani",
+            state.biweeklyDriving,
+            RegulationLimits.BIWEEKLY_DRIVING_MAX,
+            state.remainingBiweekly
+        )
+
+        if (state.weeklyFiguresApproximate) {
+            Text(
+                "Limitele saptamanale sunt orientative: orele dinaintea instalarii nu au fost declarate.",
+                style = MaterialTheme.typography.bodySmall,
+                color = WORK_COLOR,
+                modifier = Modifier.padding(top = 6.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun LimitBar(
+    label: String,
+    used: Duration,
+    limit: Duration,
+    remaining: Duration
+) {
+    val fraction = if (limit.isZero) 0f
+    else (used.seconds.toFloat() / limit.seconds.toFloat()).coerceIn(0f, 1f)
+
+    val barColor = when {
+        remaining.isZero -> ALERT_COLOR
+        fraction > 0.9f -> WORK_COLOR
+        else -> DRIVING_COLOR
+    }
+
+    Column(modifier = Modifier.padding(vertical = 5.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(label, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                "${used.hhmm()} / ${limit.hhmm()}",
+                style = MaterialTheme.typography.bodyMedium,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+        LinearProgressIndicator(
+            progress = { fraction },
+            modifier = Modifier.fillMaxWidth().height(6.dp).padding(top = 3.dp),
+            color = barColor,
+            trackColor = Color.LightGray.copy(alpha = 0.35f)
+        )
+    }
+}
+
+@Composable
+private fun RestDebtCard(state: ComplianceState) {
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+        colors = CardDefaults.cardColors(containerColor = WORK_COLOR.copy(alpha = 0.12f))
+    ) {
+        Column(Modifier.padding(12.dp)) {
+            Text("Repaus de compensat", fontWeight = FontWeight.SemiBold)
+            Text(
+                "Datorie: ${state.restCompensationOwed.hhmm()} — necesita un repaus " +
+                    "neintrerupt de ${state.restCompensationBlock.hhmm()}",
+                style = MaterialTheme.typography.bodySmall
+            )
+            state.restCompensationDeadline?.let {
+                Text(
+                    "Termen: ${TIME_FORMAT.format(it)}",
+                    style = MaterialTheme.typography.bodySmall
                 )
             }
         }
@@ -228,47 +364,104 @@ private fun CurrentStatusCard(open: Segment?, isRunning: Boolean, now: Long) {
 }
 
 @Composable
-private fun SegmentRow(segment: Segment, now: Long) {
-    val driving = segment.type == "DRIVING"
+private fun ViolationsCard(state: ComplianceState) {
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+        colors = CardDefaults.cardColors(containerColor = ALERT_COLOR.copy(alpha = 0.10f))
+    ) {
+        Column(Modifier.padding(12.dp)) {
+            Text(
+                "${state.violations.size} incalcari inregistrate",
+                fontWeight = FontWeight.SemiBold,
+                color = ALERT_COLOR
+            )
+            state.violations.takeLast(3).forEach { violation ->
+                Text(
+                    "${violation.type.name} — depasire cu ${violation.exceededBy.hhmm()} " +
+                        "la ${TIME_FORMAT.format(violation.occurredAt)}",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        }
+    }
+}
+
+/* -------------------------------------------------------------- comenzi */
+
+@Composable
+private fun Controls(
+    isRunning: Boolean,
+    onToggle: () -> Unit,
+    onExportActivities: () -> Unit,
+    onExportPoints: () -> Unit
+) {
+    Column {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = onToggle, modifier = Modifier.weight(1f)) {
+                Text(if (isRunning) "Opreste" else "Porneste")
+            }
+            OutlinedButton(onClick = onExportActivities, modifier = Modifier.weight(1f)) {
+                Text("CSV activitati")
+            }
+        }
+        OutlinedButton(onClick = onExportPoints, modifier = Modifier.fillMaxWidth()) {
+            Text("CSV pozitii GPS")
+        }
+    }
+}
+
+/* -------------------------------------------------------------- istoric */
+
+@Composable
+private fun ActivityRow(activity: Activity, now: Instant) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             Modifier
-                .height(40.dp)
-                .background(
-                    if (driving) DRIVING_COLOR else REST_COLOR,
-                    RoundedCornerShape(2.dp)
-                )
-                .padding(horizontal = 2.dp)
+                .width(4.dp)
+                .height(38.dp)
+                .background(activity.status.color(), RoundedCornerShape(2.dp))
         )
-        Spacer(Modifier.height(0.dp))
         Column(Modifier.weight(1f).padding(start = 10.dp)) {
+            Text(activity.status.label(), fontWeight = FontWeight.SemiBold)
             Text(
-                text = if (driving) "Condus" else "Repaus",
-                fontWeight = FontWeight.SemiBold
-            )
-            Text(
-                text = TIME_FORMAT.format(Instant.ofEpochMilli(segment.startUtc)) +
-                    "  ->  " +
-                    (segment.endUtc?.let { TIME_FORMAT.format(Instant.ofEpochMilli(it)) } ?: "in curs"),
+                TIME_FORMAT.format(activity.start) + "  ->  " +
+                    (activity.end?.let { TIME_FORMAT.format(it) } ?: "in curs"),
                 style = MaterialTheme.typography.bodySmall
             )
         }
-        Column(horizontalAlignment = Alignment.End) {
-            Text(
-                CsvExporter.formatDuration(segment.durationMs(now)),
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Bold
-            )
-            if (driving) {
+        Text(
+            activity.duration(now).hhmmss(),
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold
+        )
+    }
+    HorizontalDivider(color = Color.LightGray.copy(alpha = 0.4f))
+}
+
+@Composable
+private fun ExportSection(files: List<File>, viewModel: MainViewModel) {
+    Column(Modifier.padding(top = 20.dp)) {
+        Text("Fisiere generate", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "Salvate si in folderul Descarcari",
+            style = MaterialTheme.typography.bodySmall
+        )
+        files.forEach { file ->
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
-                    "%.1f km".format(segment.distanceMeters / 1000.0),
+                    file.name,
+                    modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.bodySmall
                 )
+                TextButton(onClick = { viewModel.open(file) }) { Text("Deschide") }
+                TextButton(onClick = { viewModel.share(file) }) { Text("Trimite") }
             }
         }
     }
-    HorizontalDivider(color = Color.LightGray.copy(alpha = 0.4f))
 }

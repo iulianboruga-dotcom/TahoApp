@@ -19,6 +19,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -26,29 +27,35 @@ import ro.upt.tahoapp.MainActivity
 import ro.upt.tahoapp.TahoApplication
 import ro.upt.tahoapp.data.AppDatabase
 import ro.upt.tahoapp.data.LocationPoint
-import ro.upt.tahoapp.data.Segment
-import ro.upt.tahoapp.data.SegmentType
-import ro.upt.tahoapp.data.durationMs
-import ro.upt.tahoapp.data.segmentType
+import ro.upt.tahoapp.data.local.DeviceId
+import ro.upt.tahoapp.data.local.EventFactory
+import ro.upt.tahoapp.data.local.RoomEventRepository
+import ro.upt.tahoapp.domain.detection.SegmentTracker
+import ro.upt.tahoapp.domain.model.ActivitySource
+import ro.upt.tahoapp.domain.model.DriverStatus
+import ro.upt.tahoapp.domain.model.EventPayload
+import ro.upt.tahoapp.domain.model.EventType
+import java.time.Duration
+import java.time.Instant
 
 /**
- * Serviciu de tip foreground care primeste pozitiile de la Location API,
- * le salveaza si construieste perioadele de condus / repaus.
+ * Serviciu de tip foreground care primeste pozitiile de la Location API si
+ * consemneaza schimbarile de stare in jurnalul de evenimente.
  *
- * Statisticile fiecarui segment (distanta, viteza maxima, numar de puncte)
- * nu se acumuleaza in memorie, ci se recalculeaza din punctele salvate.
- * Astfel raman corecte si dupa reatribuirea punctelor din fereastra de
- * confirmare a unei tranzitii, si sunt vizibile imediat pe ecran.
+ * Fata de varianta anterioara, serviciul nu mai deschide si nu mai inchide
+ * perioade: adauga un singur eveniment la fiecare tranzitie confirmata.
+ * Perioadele rezulta din parcurgerea jurnalului, deci nu exista nicio
+ * operatie de modificare (decizia DA-7).
  */
 class TrackingService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var client: FusedLocationProviderClient
     private lateinit var db: AppDatabase
+    private lateinit var events: RoomEventRepository
+    private lateinit var factory: EventFactory
 
     private val tracker = SegmentTracker()
-
-    private var openSegment: Segment? = null
     private var lastLocation: Location? = null
 
     private val callback = object : LocationCallback() {
@@ -62,16 +69,43 @@ class TrackingService : Service() {
     override fun onCreate() {
         super.onCreate()
         db = AppDatabase.get(this)
+        events = RoomEventRepository(db.eventDao())
+        factory = EventFactory(DeviceId.get(this))
         client = LocationServices.getFusedLocationProviderClient(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForeground(NOTIFICATION_ID, buildNotification(SegmentType.REST, 0))
+        startForeground(NOTIFICATION_ID, buildNotification(DriverStatus.REST, Duration.ZERO))
         _isRunning.value = true
 
         scope.launch {
-            openSegment = db.segmentDao().getOpenSegment()
-                ?: openNewSegment(SegmentType.REST, System.currentTimeMillis())
+            // Starea curenta se reia din jurnal; daca nu exista niciun
+            // eveniment, tura incepe in repaus.
+            val last = events.lastStatusEvent()
+            val status = (last?.payload as? EventPayload.StatusChanged)?.status
+            if (status == null) {
+                events.append(
+                    factory.statusChanged(DriverStatus.REST, Instant.now(), ActivitySource.GPS)
+                )
+                _currentStatus.value = DriverStatus.REST
+                _statusSince.value = Instant.now()
+            } else {
+                _currentStatus.value = status
+                _statusSince.value = last.occurredAt
+            }
+        }
+
+        // Starea aleasa manual de sofer trebuie sa alinieze si automatul de
+        // detectare: altfel acesta ar crede in continuare ca soferul conduce
+        // si ar emite o tranzitie catre repaus peste cinci minute, anuland
+        // alegerea utilizatorului.
+        scope.launch {
+            manualOverrides.collect { status ->
+                tracker.overrideState(status)
+                _currentStatus.value = status
+                _statusSince.value = Instant.now()
+                updateNotification()
+            }
         }
 
         startLocationUpdates()
@@ -99,7 +133,6 @@ class TrackingService : Service() {
     }
 
     private fun handleLocation(location: Location) {
-        // Se ignora pozitiile prea imprecise (tuneluri, parcari subterane).
         if (location.hasAccuracy() && location.accuracy > MAX_ACCURACY_METERS) return
 
         val time = System.currentTimeMillis()
@@ -109,21 +142,15 @@ class TrackingService : Service() {
 
         scope.launch {
             val transition = tracker.onSample(time, speedKmh)
-            val previous = openSegment
 
             if (transition != null) {
-                closeSegment(previous, transition.atMillis)
-                val next = openNewSegment(transition.newState, transition.atMillis)
-                openSegment = next
-
-                // Punctele salvate in fereastra de confirmare apartin noului segment.
-                if (previous != null) {
-                    db.locationPointDao().reassign(previous.id, next.id, transition.atMillis)
-                    db.segmentDao().recomputeStats(previous.id)
-                }
+                // Momentul consemnat este cel in care a inceput conditia,
+                // nu cel in care s-a confirmat.
+                val at = Instant.ofEpochMilli(transition.atMillis)
+                events.append(factory.statusChanged(transition.newState, at, ActivitySource.GPS))
+                _currentStatus.value = transition.newState
+                _statusSince.value = at
             }
-
-            val current = openSegment
 
             db.locationPointDao().insert(
                 LocationPoint(
@@ -134,23 +161,14 @@ class TrackingService : Service() {
                     stepMeters = stepMeters,
                     accuracyMeters = if (location.hasAccuracy()) location.accuracy else -1f,
                     altitude = if (location.hasAltitude()) location.altitude else 0.0,
-                    bearing = if (location.hasBearing()) location.bearing else -1f,
-                    segmentId = current?.id
+                    bearing = if (location.hasBearing()) location.bearing else -1f
                 )
             )
-
-            // Statisticile se recalculeaza din puncte, nu se acumuleaza in memorie:
-            // raman corecte si dupa reatribuire, si apar imediat pe ecran.
-            current?.let { db.segmentDao().recomputeStats(it.id) }
 
             updateNotification()
         }
     }
 
-    /**
-     * Viteza raportata de GPS poate lipsi pe unele dispozitive;
-     * in acest caz se calculeaza din distanta parcursa intre doua pozitii.
-     */
     private fun resolveSpeedKmh(location: Location): Double = when {
         location.hasSpeed() -> location.speed * 3.6
         lastLocation != null -> {
@@ -161,29 +179,23 @@ class TrackingService : Service() {
         else -> 0.0
     }
 
-    private suspend fun openNewSegment(type: SegmentType, startUtc: Long): Segment {
-        val segment = Segment(type = type.name, startUtc = startUtc)
-        val id = db.segmentDao().insert(segment)
-        return segment.copy(id = id)
-    }
-
-    private suspend fun closeSegment(segment: Segment?, endUtc: Long) {
-        if (segment == null) return
-        db.segmentDao().update(segment.copy(endUtc = endUtc))
-    }
-
     private fun updateNotification() {
-        val segment = openSegment ?: return
+        val since = _statusSince.value ?: return
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.notify(
             NOTIFICATION_ID,
-            buildNotification(segment.segmentType(), segment.durationMs())
+            buildNotification(_currentStatus.value, Duration.between(since, Instant.now()))
         )
     }
 
-    private fun buildNotification(type: SegmentType, durationMs: Long): Notification {
-        val title = if (type == SegmentType.DRIVING) "Conduc" else "Repaus"
-        val minutes = durationMs / 60_000
+    private fun buildNotification(status: DriverStatus, elapsed: Duration): Notification {
+        val title = when (status) {
+            DriverStatus.DRIVING -> "Conduc"
+            DriverStatus.WORK -> "Alta munca"
+            DriverStatus.AVAILABILITY -> "Disponibil"
+            DriverStatus.REST -> "Repaus"
+        }
+        val minutes = elapsed.toMinutes()
         val text = "De %d h %02d min".format(minutes / 60, minutes % 60)
 
         val pendingIntent = PendingIntent.getActivity(
@@ -210,6 +222,18 @@ class TrackingService : Service() {
 
         private val _isRunning = MutableStateFlow(false)
         val isRunning: StateFlow<Boolean> = _isRunning
+
+        private val _currentStatus = MutableStateFlow(DriverStatus.REST)
+        val currentStatus: StateFlow<DriverStatus> = _currentStatus
+
+        private val _statusSince = MutableStateFlow<Instant?>(null)
+
+        private val manualOverrides = MutableSharedFlow<DriverStatus>(extraBufferCapacity = 8)
+
+        /** Anunta serviciul ca soferul a ales manual o alta stare (CF4). */
+        fun notifyManualStatus(status: DriverStatus) {
+            manualOverrides.tryEmit(status)
+        }
 
         fun start(context: Context) {
             context.startForegroundService(Intent(context, TrackingService::class.java))
