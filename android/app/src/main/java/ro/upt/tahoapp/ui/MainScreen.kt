@@ -90,8 +90,11 @@ fun MainScreen(
     val eventCount by viewModel.eventCount.collectAsState()
     val pointCount by viewModel.pointCount.collectAsState()
     val message by viewModel.message.collectAsState()
+    val notificationsEnabled by viewModel.notificationsEnabled.collectAsState()
 
     val snackbar = remember { SnackbarHostState() }
+
+    LaunchedEffect(Unit) { viewModel.refreshPermissions() }
 
     LaunchedEffect(message) {
         message?.let {
@@ -110,6 +113,10 @@ fun MainScreen(
                 .padding(padding)
                 .padding(horizontal = 16.dp)
         ) {
+            if (!notificationsEnabled) {
+                item { NotificationsDisabledBanner() }
+            }
+
             item { StatusCard(compliance, isRunning) }
 
             item { Spacer(Modifier.height(12.dp)) }
@@ -178,6 +185,27 @@ fun MainScreen(
             if (exportFiles.isNotEmpty()) {
                 item { ExportSection(exportFiles, viewModel) }
             }
+        }
+    }
+}
+
+@Composable
+private fun NotificationsDisabledBanner() {
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+        colors = CardDefaults.cardColors(containerColor = ALERT_COLOR.copy(alpha = 0.12f))
+    ) {
+        Column(Modifier.padding(12.dp)) {
+            Text(
+                "Notificarile sunt dezactivate",
+                fontWeight = FontWeight.SemiBold,
+                color = ALERT_COLOR
+            )
+            Text(
+                "Nu vei primi avertizarile inainte de pauza obligatorie. " +
+                    "Activeaza-le din setarile telefonului. Pana atunci, urmareste barele de mai jos.",
+                style = MaterialTheme.typography.bodySmall
+            )
         }
     }
 }

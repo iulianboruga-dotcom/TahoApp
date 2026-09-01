@@ -2,6 +2,7 @@ package ro.upt.tahoapp.ui
 
 import android.app.Application
 import android.content.Context
+import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.delay
@@ -87,8 +88,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message
 
+    /**
+     * Fals daca utilizatorul a refuzat notificarile.
+     *
+     * In acest caz cerintele CF13-CF16 nu pot fi indeplinite, iar aplicatia
+     * trebuie sa semnaleze acest lucru in loc sa taca (CF46).
+     */
+    private val _notificationsEnabled = MutableStateFlow(true)
+    val notificationsEnabled: StateFlow<Boolean> = _notificationsEnabled
+
     init {
         refreshExports()
+        refreshPermissions()
+    }
+
+    fun refreshPermissions() {
+        _notificationsEnabled.value =
+            NotificationManagerCompat.from(context).areNotificationsEnabled()
     }
 
     // ------------------------------------------------------------ comenzi

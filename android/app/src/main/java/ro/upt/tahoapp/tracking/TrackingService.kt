@@ -32,9 +32,13 @@ import ro.upt.tahoapp.data.local.EventFactory
 import ro.upt.tahoapp.data.local.RoomEventRepository
 import ro.upt.tahoapp.domain.detection.SegmentTracker
 import ro.upt.tahoapp.domain.model.ActivitySource
+import ro.upt.tahoapp.domain.model.CarriedOverHours
 import ro.upt.tahoapp.domain.model.DriverStatus
 import ro.upt.tahoapp.domain.model.EventPayload
 import ro.upt.tahoapp.domain.model.EventType
+import ro.upt.tahoapp.domain.notifications.WarningEvaluator
+import ro.upt.tahoapp.domain.projection.ActivityProjector
+import ro.upt.tahoapp.domain.rules.RuleEngine561
 import java.time.Duration
 import java.time.Instant
 
@@ -56,6 +60,9 @@ class TrackingService : Service() {
     private lateinit var factory: EventFactory
 
     private val tracker = SegmentTracker()
+    private val engine = RuleEngine561()
+    private var carriedOver = CarriedOverHours.NONE
+    private lateinit var notifications: NotificationScheduler
     private var lastLocation: Location? = null
 
     private val callback = object : LocationCallback() {
@@ -71,6 +78,7 @@ class TrackingService : Service() {
         db = AppDatabase.get(this)
         events = RoomEventRepository(db.eventDao())
         factory = EventFactory(DeviceId.get(this))
+        notifications = NotificationScheduler(this)
         client = LocationServices.getFusedLocationProviderClient(this)
     }
 
@@ -93,6 +101,20 @@ class TrackingService : Service() {
                 _currentStatus.value = status
                 _statusSince.value = last.occurredAt
             }
+
+            // Orele declarate de sofer inaintea instalarii (CF28-CF32) se
+            // regasesc in jurnal si trebuie incluse in contoarele saptamanale.
+            events.since(engine.requiredWindow(Instant.now()))
+                .lastOrNull { it.type == EventType.HISTORY_DECLARED }
+                ?.let { declared ->
+                    (declared.payload as? EventPayload.HistoryDeclared)?.let { p ->
+                        carriedOver = CarriedOverHours(
+                            currentWeek = Duration.ofMinutes(p.currentWeekMinutes),
+                            previousWeek = Duration.ofMinutes(p.previousWeekMinutes),
+                            declared = true
+                        )
+                    }
+                }
         }
 
         // Starea aleasa manual de sofer trebuie sa alinieze si automatul de
@@ -113,6 +135,7 @@ class TrackingService : Service() {
     }
 
     override fun onDestroy() {
+        notifications.reset()
         client.removeLocationUpdates(callback)
         _isRunning.value = false
         scope.cancel()
@@ -166,7 +189,24 @@ class TrackingService : Service() {
             )
 
             updateNotification()
+            evaluateWarnings()
         }
+    }
+
+    /**
+     * Recalculeaza situatia de conformitate si emite avertizarile care au
+     * devenit valabile.
+     *
+     * Se executa in serviciu, nu in interfata, pentru ca avertizarile trebuie
+     * sa ajunga la sofer si cu aplicatia inchisa (CF17) — exact situatia in
+     * care ii sunt cele mai utile.
+     */
+    private suspend fun evaluateWarnings() {
+        val now = Instant.now()
+        val recent = events.since(engine.requiredWindow(now))
+        val activities = ActivityProjector.project(recent, now)
+        val state = engine.evaluate(activities, carriedOver, now)
+        notifications.process(WarningEvaluator.evaluate(state))
     }
 
     private fun resolveSpeedKmh(location: Location): Double = when {
