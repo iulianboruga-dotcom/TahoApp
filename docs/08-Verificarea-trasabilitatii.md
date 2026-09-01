@@ -12,6 +12,7 @@
 ```
 TahoApp/
 ├── docs/                       documentația de proiectare
+│   ├── 00-Plan-initial.md      prima schiță, păstrată ca document istoric
 │   ├── 01-Regulamentul-561-2006.md
 │   ├── 02-Analiza-aplicatiilor-existente.md
 │   ├── 03-Specificatia-cerintelor.md
@@ -19,15 +20,20 @@ TahoApp/
 │   ├── 05-Arhitectura-aplicatiei-Android.md
 │   ├── 06-Modelul-de-date.md
 │   ├── 07-Specificatia-API.md
-│   └── 08-Verificarea-trasabilitatii.md
+│   ├── 08-Verificarea-trasabilitatii.md
+│   └── 09-Motorul-de-reguli.md
 │
 ├── android/                    aplicația mobilă (Kotlin)
 ├── backend/                    API-ul REST (ASP.NET Core)      — săptămâna 6
 ├── web/                        interfața dispecerului (React)  — săptămâna 8
 │
 ├── .github/workflows/          compilare automată
+├── .gitignore
+├── Jurnal-activitati-practica.xlsx
 └── README.md
 ```
+
+În rădăcină rămân doar fișierele care descriu proiectul ca întreg. Orice document de proiectare stă în `docs/`, orice cod în directorul componentei.
 
 Cele trei componente stau în același repository. Pentru un proiect de această dimensiune, avantajul este că o modificare de contract — un câmp adăugat în API — apare într-un singur commit, împreună cu ambele capete ale schimbării.
 
@@ -62,6 +68,12 @@ Fiecare cerință din specificație trebuie să aibă un loc precis în arhitect
 | CF35 | `POST /corrections` | 07 §5 |
 | CF36 | `GET /drivers/{id}/events` | 07 §4 |
 | CF37 | Comparația `occurredUtc` / `recordedUtc` / ordinea `id` | 06 §3.1 |
+| CF38–CF41 | Evenimentele `SHIFT_STARTED` / `SHIFT_ENDED`, `ui/onboarding` | 06 §3.1 |
+| CF42 | Tabelul `vehicles`, sincronizat de la server | 06 §3.3 |
+| CF43, CF44 | Comparația kilometraj / distanță GPS | 03 §2.8 |
+| CF45 | Autentificarea condiționează doar sincronizarea | 03 §2.9 |
+| CF46 | Avertisment la lipsa permisiunii de notificare | 03 §2.9 |
+| CF47 | Semnalarea perioadelor suprapuse între dispozitive | 03 §2.9 |
 | CN1 | Interval GPS adaptiv, GPS oprit în `REST` | 04 §6 |
 | CN2 | DA-1, calcul local | 04 §4 |
 | CN3 | Perioadă deschisă reluată la pornire | 05 §7 |
@@ -74,28 +86,28 @@ Fiecare cerință din specificație trebuie să aibă un loc precis în arhitect
 
 ### 2.2. Lipsuri identificate
 
-Verificarea a scos la iveală cinci situații neacoperite. Toate provin din cerințe formulate izolat, care nu se compun.
+Verificarea a scos la iveală cinci situații neacoperite. Toate provin din cerințe formulate izolat, care nu se compun. Toate au fost rezolvate prin cerințe noi, adăugate în specificație.
 
 **L1. Asocierea șofer–vehicul nu are flux definit.** — *rezolvată*
 Modelul de date conținea tabelul `vehicles` și o legătură către activități, dar nicio cerință nu descria cum ajunge un șofer să fie asociat unui vehicul.
 *Rezolvare adoptată:* noțiunea de **tură de lucru** (CF38–CF44), care asociază șofer, vehicul și kilometraj și se consemnează ca eveniment `SHIFT_STARTED`. Cele două moduri de utilizare — telefon personal al șoferului, respectiv dispozitiv montat în vehicul — sunt tratate de aceeași structură, diferind doar prin entitatea reținută implicit.
 *Beneficiu neprevăzut:* kilometrajul, comparat cu distanța GPS, detectează perioadele în care aplicația nu a înregistrat (CF43) — o verificare independentă de senzori, pe care nicio altă parte a sistemului nu o oferă.
 
-**L2. Autentificarea intră în conflict cu funcționarea offline.**
+**L2. Autentificarea intră în conflict cu funcționarea offline.** — *rezolvată*
 CF24 impune autentificare, CN2 impune funcționare fără internet. Dacă tokenul expiră după o oră, iar șoferul e de trei zile fără acoperire, aplicația ar deveni inutilizabilă — exact opusul cerinței.
-*Rezolvare:* autentificarea condiționează **sincronizarea**, nu **înregistrarea**. Aplicația funcționează local indefinit; datele se acumulează și se trimit la reautentificare. Trebuie formulat explicit, altfel implementarea va alege varianta greșită.
+*Rezolvare adoptată:* **CF45** — autentificarea condiționează sincronizarea, nu înregistrarea. Verificată prin scenariul ST18.
 
-**L3. Refuzul permisiunii de notificare anulează avertizările.**
+**L3. Refuzul permisiunii de notificare anulează avertizările.** — *rezolvată*
 Pe Android 13+, utilizatorul poate refuza notificările. CF13–CF16 devin imposibil de îndeplinit, fără ca aplicația să semnaleze acest lucru.
-*Rezolvare:* avertizare vizibilă în ecranul principal când permisiunea lipsește, plus alertă în interfață ca soluție de rezervă.
+*Rezolvare adoptată:* **CF46** — avertisment permanent în ecranul principal și alerte în interfață ca soluție de rezervă.
 
-**L4. Sursa datelor nu apare în activitate.**
-Modelul are câmpul `source`, dar nicio cerință nu impune afișarea lui. Un utilizator trebuie să poată distinge o perioadă detectată automat de una introdusă manual — mai ales dacă apare într-un control.
-*Rezolvare:* extinderea CF20 cu marcarea vizuală a sursei.
+**L4. Sursa datelor nu apare în activitate.** — *rezolvată*
+Modelul are câmpul `source`, dar nicio cerință nu impunea afișarea lui. Un utilizator trebuie să poată distinge o perioadă detectată automat de una introdusă manual — mai ales dacă apare într-un control.
+*Rezolvare adoptată:* **CF20** a fost extinsă cu indicarea vizuală a sursei fiecărei perioade.
 
-**L5. Al doilea dispozitiv nu e tratat.**
-Modelul de date suportă mai multe dispozitive prin câmpul `deviceId`, dar nu există cerință care să spună ce se întâmplă când același șofer folosește două telefoane simultan — situație plauzibilă la schimbarea aparatului.
-*Rezolvare:* activitățile suprapuse de la dispozitive diferite se semnalează dispecerului, nu se resping automat. Se documentează ca limitare cunoscută.
+**L5. Al doilea dispozitiv nu e tratat.** — *rezolvată*
+Modelul de date suportă mai multe dispozitive prin câmpul `deviceId`, dar nu exista cerință care să spună ce se întâmplă când același șofer folosește două telefoane simultan — situație plauzibilă la schimbarea aparatului.
+*Rezolvare adoptată:* **CF47** — perioadele suprapuse de la dispozitive diferite se semnalează dispecerului, nu se resping automat.
 
 ### 2.3. Componente fără cerință
 

@@ -40,13 +40,13 @@ Săgețile arată în ambele cazuri **spre interior**. Stratul `data` nu este fo
 ```
 ro.upt.tahoapp/
 ├── domain/
-│   ├── model/          Activity, DriverStatus, ComplianceState, Violation
+│   ├── model/          Event, Activity, DriverStatus, ComplianceState, Violation
 │   ├── detection/      SegmentTracker — automatul de stări
 │   ├── rules/          RuleEngine561 — limitele din regulament
-│   └── repository/     interfețele ActivityRepository, SettingsRepository
+│   └── repository/     interfețele EventRepository, ActivityProjection, SettingsRepository
 │
 ├── data/
-│   ├── local/          Room: entități, DAO, implementările repository-urilor
+│   ├── local/          Room: jurnalul de evenimente, proiecția, DAO-uri
 │   ├── remote/         Retrofit: API, DTO-uri, sincronizare
 │   ├── vehicle/        VehicleDataSource → PhoneSensorSource | ObdBluetoothSource
 │   └── export/         generarea fișierelor CSV
@@ -123,16 +123,24 @@ Funcția este **pură**: aceleași intrări produc întotdeauna aceeași ieșire
 Declarate în `domain`, implementate în `data`:
 
 ```kotlin
-interface ActivityRepository {
-    fun observeSince(moment: Instant): Flow<List<Activity>>
-    suspend fun openActivity(status: DriverStatus, at: Instant): Activity
-    suspend fun closeCurrent(at: Instant)
-    suspend fun currentOpen(): Activity?
+/** Jurnalul de evenimente. Singurele operații sunt adăugarea și citirea (DA-7). */
+interface EventRepository {
+    suspend fun append(event: Event)
+    fun observeSince(moment: Instant): Flow<List<Event>>
 
-    suspend fun unsynced(limit: Int): List<Activity>
+    suspend fun unsynced(limit: Int): List<Event>
     suspend fun markSynced(uuids: List<String>)
 }
+
+/** Perioadele reconstruite din jurnal. Cache derivat, regenerabil oricând. */
+interface ActivityProjection {
+    fun observeSince(moment: Instant): Flow<List<Activity>>
+    suspend fun currentOpen(): Activity?
+    suspend fun rebuild()
+}
 ```
+
+Nu există `update` și nu există `delete`. Închiderea unei perioade nu este o modificare, ci adăugarea evenimentului următor — de aceea perioadele sunt o proiecție, nu o entitate stocată.
 
 ---
 
@@ -143,7 +151,8 @@ sequenceDiagram
     participant V as VehicleDataSource
     participant S as TrackingService
     participant T as SegmentTracker
-    participant R as ActivityRepository
+    participant R as EventRepository
+    participant P as ActivityProjection
     participant E as RuleEngine561
     participant N as NotificationScheduler
     participant U as Dashboard
@@ -152,10 +161,10 @@ sequenceDiagram
     S->>T: onSample(timp, viteză)
     alt tranziție confirmată
         T-->>S: Transition(DRIVING, la momentul t)
-        S->>R: closeCurrent(t)
-        S->>R: openActivity(DRIVING, t)
+        S->>R: append(STATUS_CHANGED, DRIVING, t)
+        R->>P: reconstruire perioade
     end
-    R-->>E: Flow<List<Activity>>
+    P-->>E: Flow<List<Activity>>
     E->>E: evaluate(...)
     E-->>N: ComplianceState
     N->>N: programează avertizările
@@ -163,7 +172,7 @@ sequenceDiagram
     U->>U: actualizare afișaj
 ```
 
-Room este **unica sursă de adevăr**. Serviciul scrie, iar interfața și motorul de reguli observă aceleași date printr-un `Flow`. Nu există stare duplicată în memorie care ar putea diverge — o cauză frecventă de erori în aplicațiile cu serviciu de fundal.
+Jurnalul de evenimente din Room este **unica sursă de adevăr**. Serviciul adaugă un singur eveniment; proiecția se reconstruiește din el, iar interfața și motorul de reguli observă proiecția printr-un `Flow`. Nu există stare duplicată în memorie care ar putea diverge — o cauză frecventă de erori în aplicațiile cu serviciu de fundal.
 
 ---
 
@@ -182,7 +191,7 @@ Serviciul de monitorizare și sincronizarea sunt **complet independente**. O ero
 
 ## 7. Ciclul de viață și persistența
 
-**Perioada în curs** are `endUtc` nul. La pornirea serviciului — inclusiv după o repornire a telefonului sau după ce sistemul a oprit procesul — se caută perioada deschisă și se continuă de la ea. Aceasta acoperă cerința CN3.
+**Perioada în curs** este cea deschisă de ultimul eveniment de schimbare a stării, fără un eveniment ulterior care să o încheie. La pornirea serviciului — inclusiv după o repornire a telefonului sau după ce sistemul a oprit procesul — proiecția se reconstruiește din jurnal, iar monitorizarea continuă de acolo. Aceasta acoperă cerința CN3, fără nicio operație de modificare.
 
 **Serviciul de tip foreground**, cu `foregroundServiceType="location"` și `START_STICKY`, este singura formă în care Android permite monitorizarea continuă a poziției. Notificarea permanentă nu este opțională: sistemul o impune, iar dispariția ei este semnalul că serviciul a fost oprit.
 
@@ -218,7 +227,7 @@ Beneficiul concret pentru acest proiect: schimbarea sursei de date pe adaptorul 
 |---|---|---|
 | `SegmentTracker` | `domain/detection` | mutat, neschimbat |
 | `TrackingService` | `service` | folosește `VehicleDataSource` în loc de apeluri directe la Location API |
-| `data/Entities`, `Daos` | `data/local` | se adaugă `uuid`, `revision`, `synced` pentru sincronizare |
+| `data/Entities`, `Daos` | `data/local` | tabelul `segments` devine jurnal de evenimente plus proiecție; se adaugă `uuid` și `synced` |
 | `CsvExporter` | `data/export` | neschimbat |
 | `MainScreen`, `MainViewModel` | `ui/dashboard` | se împart pe ecrane |
 | — | `domain/rules` | **nou** — motorul de reguli, elementul central care lipsește |

@@ -1,0 +1,23 @@
+# Fișiere temporare ale editoarelor
+*.un~
+*~
+*.swp
+*.swo
+.vscode/
+.idea/
+
+# Fișiere de blocare create de Excel și LibreOffice cât timp documentul e deschis
+.~lock.*#
+~$*.xlsx
+~$*.docx
+
+# Sisteme de operare
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Rezultate de compilare (regula proprie există și în android/.gitignore)
+build/
+out/
+*.apk
+*.aab

@@ -67,10 +67,10 @@ flowchart TB
 
 | Componentă | Tehnologie | Responsabilitate | Cerințe acoperite |
 |---|---|---|---|
-| **Aplicație Android** | Kotlin, Compose, Room | Detectare, calcul conformitate, notificare, stocare locală | CF1–CF21, CF28–CF32 |
-| **API REST** | ASP.NET Core 8, App Service | Autentificare, primire sesiuni, agregare, expunere date | CF22–CF27 |
+| **Aplicație Android** | Kotlin, Compose, Room | Detectare, calcul conformitate, notificare, stocare locală | CF1–CF21, CF28–CF33, CF38–CF41 |
+| **API REST** | ASP.NET Core 8, App Service | Autentificare, primire evenimente, agregare, expunere date | CF22–CF24, CF34 |
 | **Bază de date** | Azure SQL Database | Stocare persistentă centralizată | CF23 |
-| **Site web** | React, Static Web Apps | Vizualizare flotă, istoric, export | CF25–CF27 |
+| **Site web** | React, Static Web Apps | Vizualizare flotă, istoric, corecții, administrare vehicule | CF25–CF27, CF35–CF36, CF42 |
 
 **Observația arhitecturală centrală:** calculul de conformitate se face **în aplicația mobilă**, nu pe server. Serverul recalculează agregatele independent, ca verificare și pentru dashboard, dar nu este niciodată pe calea critică. Consecința e că aplicația rămâne complet funcțională fără internet (CN2), ceea ce nu e o comoditate, ci o cerință: un șofer nu poate rămâne fără avertizarea de pauză pentru că a intrat într-o zonă fără semnal.
 
@@ -177,9 +177,9 @@ sequenceDiagram
     M->>N: prag atins?
     N-->>S: avertizare șofer
     Note over W,A: independent de fluxul de mai sus
-    W->>R: citește sesiuni nesincronizate
-    W->>A: POST /api/sessions/sync
-    A-->>W: confirmare
+    W->>R: citește evenimente nesincronizate
+    W->>A: POST /api/v1/events
+    A-->>W: lista identificatorilor acceptați
     W->>R: marchează sincronizat
 ```
 

@@ -5,6 +5,14 @@ Autor: Iulian Boruga · Data: iulie 2026
 
 ---
 
+> **Document istoric.** Aceasta este prima schiță de arhitectură, redactată înaintea proiectării detaliate.
+> Este **depășită** de documentele din `docs/04` – `docs/08`, care au modificat între timp modelul de date
+> (evenimente în loc de sesiuni), contractul API și regulile de acces. Se păstrează pentru a arăta evoluția
+> proiectului; pentru starea curentă, vezi `docs/`.
+
+---
+
+
 ## 1. Descrierea proiectului
 
 TahoApp este un sistem care ține locul unui tahograf pentru șoferi. Aplicația mobilă (Kotlin/Android) monitorizează timpul de condus folosind senzorii telefonului (GPS + recunoaștere activitate), calculează orele conform Regulamentului UE 561/2006, trimite notificări înainte de pauzele obligatorii și arată cât timp de condus mai are șoferul azi, săptămâna asta și în ultimele două săptămâni. Datele se sincronizează cu un backend găzduit pe Microsoft Azure, iar un site web (React) permite vizualizarea mai multor șoferi — util pentru un dispecer sau o firmă mică de transport.

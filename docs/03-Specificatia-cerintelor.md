@@ -67,14 +67,14 @@ TahoApp monitorizează automat timpul de conducere al unui șofer, folosind senz
 |---|---|---|
 | **CF18** | Ecranul principal afișează simultan: timpul de condus continuu, zilnic, săptămânal și bisăptămânal, împreună cu timpul rămas pentru fiecare | Obligatorie |
 | **CF19** | Ecranul principal afișează timpul rămas până la pauza obligatorie, sub formă de numărătoare inversă | Obligatorie |
-| **CF20** | Utilizatorul poate consulta istoricul activităților pe zile, cu detalierea sesiunilor | Obligatorie |
+| **CF20** | Utilizatorul poate consulta istoricul activităților pe zile, cu detalierea perioadelor și cu indicarea vizuală a sursei fiecăreia: detectată automat sau introdusă manual | Obligatorie |
 | **CF21** | Utilizatorul poate vizualiza lista încălcărilor înregistrate | Opțională |
 
 ### 2.5. Sincronizarea și componenta server
 
 | Cod | Cerință | Prioritate |
 |---|---|---|
-| **CF22** | Aplicația transmite sesiunile înregistrate către server, grupat, la revenirea conexiunii la internet | Obligatorie |
+| **CF22** | Aplicația transmite evenimentele înregistrate către server, grupat, la revenirea conexiunii la internet | Obligatorie |
 | **CF23** | Serverul recalculează agregatele zilnice și săptămânale pentru fiecare șofer | Obligatorie |
 | **CF24** | Accesul la aplicație și la interfața web se face pe bază de autentificare cu utilizator și parolă | Obligatorie |
 | **CF25** | Dispecerul vizualizează lista șoferilor, cu starea curentă și timpul condus în ziua respectivă | Obligatorie |
@@ -124,6 +124,18 @@ La pornirea monitorizării, cardul de tahograf real cere confirmarea kilometraju
 | **CF42** | Lista vehiculelor este administrată de dispecer din interfața web și se sincronizează pe dispozitive. Un vehicul are cel puțin număr de înmatriculare și tip (autoturism sau camion) | Obligatorie |
 | **CF43** | Sistemul compară distanța rezultată din kilometraj cu distanța măsurată prin GPS. O diferență peste un prag configurabil se semnalează ca posibilă perioadă neînregistrată | Opțională |
 | **CF44** | Dacă șoferul introduce un kilometraj mai mic decât cel de la tura precedentă pe același vehicul, aplicația avertizează și cere confirmare, dar nu blochează introducerea | Opțională |
+
+### 2.9. Degradarea controlată
+
+Cerințele următoare stabilesc comportamentul atunci când o resursă externă lipsește. Ele au apărut la verificarea trasabilității (documentul 08, §2.2), unde s-a constatat că unele cerințe formulate izolat se contrazic atunci când sunt puse împreună.
+
+| Cod | Cerință | Prioritate |
+|---|---|---|
+| **CF45** | Autentificarea condiționează **sincronizarea**, nu **înregistrarea**. Aplicația continuă să înregistreze și să calculeze limitele oricât timp, chiar dacă tokenul a expirat sau nu există conexiune; datele se acumulează local și se transmit la reautentificare | Obligatorie |
+| **CF46** | Dacă permisiunea de notificare lipsește, aplicația afișează un avertisment permanent în ecranul principal și prezintă alertele în interfață, ca soluție de rezervă | Obligatorie |
+| **CF47** | Perioadele suprapuse provenite de la dispozitive diferite ale aceluiași șofer se semnalează dispecerului, dar nu se resping și nu se șterg | Opțională |
+
+> **Motivul cerinței CF45.** Cerința CF24 impune autentificare, iar CN2 impune funcționare fără internet. Un șofer aflat de trei zile în afara acoperirii ar rămâne fără avertizarea de pauză exact când are mai multă nevoie de ea, dacă expirarea tokenului ar bloca înregistrarea. Fără această precizare, implementarea ar alege aproape sigur varianta greșită.
 
 ---
 
@@ -251,23 +263,42 @@ Scenariile sunt formulate în notația *dat fiind / când / atunci*, pentru a pu
 > **când** GPS-ul a înregistrat între timp doar 20 km,
 > **atunci** sistemul semnalează o diferență de 160 km ca posibilă perioadă neînregistrată.
 
+### ST18 — Înregistrarea continuă fără autentificare validă
+
+> **Dat fiind** că tokenul de acces a expirat și dispozitivul nu are conexiune de trei zile,
+> **când** șoferul conduce,
+> **atunci** perioadele se înregistrează normal, limitele se calculează, avertizările se emit, iar datele se transmit abia la restabilirea conexiunii și reautentificare.
+
 ---
 
 ## 5. Trasabilitatea cerințelor
 
+Fiecare cerință este legată de sursa care o impune și de modul în care se verifică. Cerințele fără scenariu de test propriu sunt verificate prin teste unitare sau prin inspecție directă a implementării.
+
 | Cerință | Sursa | Verificată prin |
 |---|---|---|
 | CF1, CF2 | Analiza senzorilor (ziua 2, §4) | ST1, CN6 |
+| CF3, CF4 | Limitarea Activity Recognition (ziua 2, §4.2) | ST12 |
+| CF5 | Restricțiile Android privind execuția în fundal | ST9 |
 | CF6 | Regulamentul 561/2006, art. 7 | ST2, ST3, ST4, ST5 |
 | CF7 | Regulamentul 561/2006, art. 4(k), art. 6(1) | ST7 |
 | CF8, CF9 | Regulamentul 561/2006, art. 4(i), art. 6(2)–(3) | ST6 |
 | CF10 | Regulamentul 561/2006, art. 6(1) | ST7 |
+| CF11 | Regulamentul 561/2006, art. 8(4) | teste unitare `RestAnalyzer` |
+| CF12 | Regulamentul 561/2006, art. 6–8 | teste unitare `RuleEngine561` |
 | CF13–CF16 | Analiza comparativă (ziua 2, §3.1) | ST2 |
-| CN2, CN3 | Arhitectura offline-first | ST8, ST9 |
-| CF3, CF4 | Limitarea Activity Recognition (ziua 2, §4.2) | ST12 |
+| CF17 | CN2 — funcționarea fără internet | ST8 |
+| CF18, CF19 | Analiza comparativă (ziua 2, §3.1) — setul de contoare afișate | inspecție a interfeței |
+| CF20, CF21 | Practica tahografului: istoricul trebuie consultabil | inspecție a interfeței |
+| CF22 | Arhitectura, DA-2 — sincronizare în loturi | ST8 |
+| CF23 | Arhitectura, DA-1 — serverul recalculează independent | comparație cu rezultatul local |
+| CF24 | CN7 — securitate | inspecție, testare a API-ului |
+| CF25, CF26 | Nevoia dispecerului de a coordona mai mulți șoferi | inspecție a interfeței web |
+| CF27 | Cerere de export pentru evidența firmei | inspecție a fișierului generat |
 | CF28–CF32 | Regulamentul 561/2006, art. 6(3) — limita se aplică unor perioade anterioare instalării | ST10, ST11 |
 | CF33–CF37 | Principiul tahografului: înregistrările nu pot fi rescrise de cel evaluat | ST13, ST14 |
 | CF38–CF44 | Practica tahografului real: confirmarea kilometrajului la schimbarea cardului | ST15, ST16, ST17 |
+| CF45–CF47 | Verificarea trasabilității (documentul 08, §2.2) — cerințe care se contrazic la compunere | ST18 |
 
 ---
 
