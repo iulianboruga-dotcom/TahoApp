@@ -91,6 +91,7 @@ fun MainScreen(
     val pointCount by viewModel.pointCount.collectAsState()
     val message by viewModel.message.collectAsState()
     val notificationsEnabled by viewModel.notificationsEnabled.collectAsState()
+    val dialog by viewModel.dialog.collectAsState()
 
     val snackbar = remember { SnackbarHostState() }
 
@@ -141,9 +142,9 @@ fun MainScreen(
                 Controls(
                     isRunning = isRunning,
                     onToggle = {
-                        if (isRunning) viewModel.stopTracking() else {
+                        if (isRunning) viewModel.requestStop() else {
                             onRequestPermissions()
-                            viewModel.startTracking()
+                            viewModel.requestStart()
                         }
                     },
                     onExportActivities = { viewModel.exportActivities() },
@@ -186,6 +187,28 @@ fun MainScreen(
                 item { ExportSection(exportFiles, viewModel) }
             }
         }
+    }
+
+    when (dialog) {
+        MainViewModel.Dialog.History -> HistoryDialog(
+            onDeclare = { current, previous -> viewModel.declareHistory(current, previous) },
+            onSkip = { viewModel.skipHistory() }
+        )
+
+        MainViewModel.Dialog.ShiftStart -> ShiftStartDialog(
+            initialPlate = viewModel.lastPlate,
+            initialOdometer = viewModel.lastOdometer,
+            onStart = { plate, km -> viewModel.startShift(plate, km) },
+            onCancel = { viewModel.dismissDialog() }
+        )
+
+        MainViewModel.Dialog.ShiftEnd -> ShiftEndDialog(
+            initialOdometer = viewModel.lastOdometer,
+            onEnd = { km -> viewModel.endShift(km) },
+            onCancel = { viewModel.dismissDialog() }
+        )
+
+        null -> Unit
     }
 }
 
