@@ -342,6 +342,17 @@ private fun LimitsPanel(state: ComplianceState) {
             state.remainingBiweekly
         )
 
+        if (state.dailyFiguresImplausible) {
+            Text(
+                "Perioada de conducere curenta dureaza de peste 24 de ore. Probabil a lipsit " +
+                    "un repaus zilnic sau inregistrarea a fost intrerupta — cifrele zilnice " +
+                    "nu sunt de incredere.",
+                style = MaterialTheme.typography.bodySmall,
+                color = ALERT_COLOR,
+                modifier = Modifier.padding(top = 6.dp)
+            )
+        }
+
         if (state.weeklyFiguresApproximate) {
             Text(
                 "Limitele saptamanale sunt orientative: orele dinaintea instalarii nu au fost declarate.",

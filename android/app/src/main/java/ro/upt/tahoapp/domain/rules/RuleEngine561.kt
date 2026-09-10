@@ -59,6 +59,7 @@ class RuleEngine561 : ComplianceCalculator {
             // Cat timp istoricul dinaintea instalarii nu a fost declarat,
             // contoarele saptamanale sunt subevaluate (CF31).
             weeklyFiguresApproximate = !carriedOver.declared,
+            dailyFiguresImplausible = limits.dailyPeriodImplausible,
 
             restCompensationOwed = rest.compensationOwed,
             restCompensationBlock = rest.longestRequiredRestBlock,

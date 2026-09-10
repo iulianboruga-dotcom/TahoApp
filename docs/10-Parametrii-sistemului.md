@@ -1,0 +1,249 @@
+# Parametrii sistemului — fișă de referință
+
+**Proiect:** TahoApp — aplicație de tip tahograf digital
+**Actualizat:** 10.09.2026 · versiunea aplicației 0.2
+
+Documentul adună într-un singur loc valorile numerice concrete ale sistemului: cât de des se citește poziția, ce praguri declanșează schimbările de stare, ce conțin fișierele exportate. Este fișa la care se revine când o cifră trebuie verificată sau schimbată.
+
+---
+
+## 1. Achiziția poziției
+
+| Parametru | Valoare | Unde este definit |
+|---|---|---|
+| Interval de solicitare, în conducere | **10 s** | `DRIVING_INTERVAL_MS` |
+| Interval de solicitare, în repaus | **30 s** | `RESTING_INTERVAL_MS` |
+| Tact de evaluare, independent de poziții | **30 s** | `TICK_INTERVAL_MS` |
+| Prioritate | `PRIORITY_HIGH_ACCURACY` | cerere GNSS, precizie maximă |
+| Așteptare poziție precisă | dezactivată | `setWaitForAccurateLocation(false)` |
+| Precizie peste care poziția **nu se salvează** | **50 m** | `MAX_STORED_ACCURACY_METERS` |
+| Precizie peste care poziția **nu influențează starea** | **25 m** | `MAX_DECISION_ACCURACY_METERS` |
+
+Pozițiile cu precizie între 25 și 50 m se păstrează pentru analiză, dar nu participă la deciziile de stare: o măsurătoare în care nu ai încredere este mai rea decât lipsa ei.
+
+Intervalul se adaptează stării. În repaus, o rărire la 30 de secunde nu pierde nimic — trecerea la conducere cere oricum un minut de mișcare susținută pentru a fi confirmată — dar reduce consumul.
+
+**Interval real măsurat:** 12,8 s în medie, față de 10 s solicitate. Sistemul de operare grupează cererile pentru economie de baterie.
+
+### Sursa vitezei
+
+Viteza se preia din `Location.speed`, măsurată de receptor prin **deplasare Doppler**, nu calculată din diferența pozițiilor. Precizie tipică 0,05–0,1 m/s. Dacă dispozitivul nu o raportează, se calculează din distanță și timp între două poziții succesive.
+
+---
+
+## 2. Detectarea stării
+
+Automatul `SegmentTracker` raportează două stări: `DRIVING` și `REST`. Celelalte două stări ale tahografului, `WORK` și `AVAILABILITY`, se consemnează manual de către șofer — senzorii nu le pot deosebi.
+
+| Parametru | Valoare | Rol |
+|---|---|---|
+| Prag de mișcare | **5 km/h** | Sub această valoare vehiculul se consideră oprit |
+| Confirmare pornire | **60 s** | Mișcare susținută necesară pentru a intra în `DRIVING` |
+| Confirmare oprire | **5 min** | Staționare susținută necesară pentru a intra în `REST` |
+| Confirmare reluare | **60 s** | Mișcare susținută necesară pentru a **anula** o oprire în curs |
+
+**Motivul pragului de 5 km/h:** un telefon nemișcat raportează viteze reziduale de 1–3 km/h din zgomotul semnalului. Pragul zero ar produce mișcare permanentă.
+
+**Motivul celor 60 de secunde:** elimină manevrele de parcare și pornirile scurte.
+
+**Motivul celor 5 minute:** evită fragmentarea perioadei la semafoare și în trafic congestionat.
+
+**Momentul consemnat al tranziției** este cel în care a *început* condiția, nu cel în care s-a confirmat. Altfel fiecare perioadă ar pierde durata ferestrei de confirmare.
+
+**Motivul confirmării la reluare** — cel mai important dintre toate. Pe datele măsurate, 3,5% dintre pozițiile înregistrate în staționare depășesc pragul de 5 km/h, adică un vârf fals la fiecare 5–6 minute, comparabil cu fereastra de oprire însăși. Dacă un singur eșantion ar anula fereastra, aceasta nu ar apuca niciodată să se închidă, iar perioada de conducere ar rămâne deschisă la nesfârșit. Două treimi dintre vârfuri sunt puncte izolate, deci cerința de persistență le elimină fără să piardă vreo deplasare reală. Analiza în §7.
+
+**Evaluarea nu depinde de sosirea pozițiilor.** Un tact la 30 de secunde verifică dacă ferestrele deschise au expirat, chiar dacă semnalul s-a pierdut. Nu inventează date: dacă vehiculul se mișca în momentul pierderii semnalului, perioada rămâne deschisă, pentru că nu există temei să se presupună altceva.
+
+---
+
+## 3. Limitele din Regulamentul (CE) nr. 561/2006
+
+Toate sunt definite în `RegulationLimits`. Nicio valoare din regulament nu apare scrisă direct în restul codului.
+
+| Regulă | Valoare | Articol |
+|---|---|---|
+| Conducere continuă | 4 h 30 min | art. 7 |
+| Pauză obligatorie | 45 min | art. 7 |
+| Pauză fracționată | 15 min, apoi 30 min — **în această ordine** | art. 7 |
+| Conducere zilnică | 9 h | art. 6(1) |
+| Conducere zilnică extinsă | 10 h, de cel mult **2 ori pe săptămână** | art. 6(1) |
+| Conducere săptămânală | 56 h | art. 6(2) |
+| Conducere bisăptămânală | 90 h | art. 6(3) |
+| Repaus zilnic normal | 11 h | art. 8 |
+| Repaus zilnic redus | 9 h, de cel mult **3 ori** între repausuri săptămânale | art. 8 |
+| Repaus săptămânal normal | 45 h | art. 8 |
+| Repaus săptămânal redus | 24 h | art. 8 |
+
+**Definiții care afectează calculul:**
+
+- **Săptămâna** este calendaristică, de luni 00:00 până duminică 24:00, măsurată în **UTC**. Nu este o fereastră glisantă de șapte zile. În România, resetarea contorului cade luni la ora 3 dimineața vara și 2 iarna.
+- **Ziua de conducere** se măsoară între sfârșitul unui repaus zilnic și începutul următorului, nu de la miezul nopții. Un repaus care încheie ziua trebuie să dureze cel puțin **9 ore**.
+
+---
+
+## 4. Praguri de avertizare
+
+Nu provin din regulament; sunt alegeri de proiectare.
+
+| Avertizare | Praguri |
+|---|---|
+| Înainte de limita de conducere continuă | **30 min** și **15 min** |
+| Înainte de limita zilnică | **60 min** și **30 min** |
+| Pauză îndeplinită | la atingerea celor 45 de minute de repaus |
+| Depășire de limită | o singură dată, la constatare |
+| Interval minim între notificări de același tip | **30 min** |
+
+Evaluarea se face **în serviciu**, la fiecare poziție primită și la fiecare tact, ca avertizările să ajungă la șofer și cu aplicația închisă.
+
+**O încălcare se datează cu momentul în care limita a fost depășită**, nu cu momentul evaluării. Altfel identitatea ei s-ar schimba la fiecare recalculare, iar mecanismul care o urmărește ar trata-o de fiecare dată ca pe una nouă. Lista avertizărilor deja afișate se păstrează în preferințe, deci supraviețuiește repornirii serviciului.
+
+**Canale de notificare:**
+
+| Canal | Importanță | Conținut |
+|---|---|---|
+| `tracking` | scăzută, silențioasă | notificarea permanentă a serviciului |
+| `warnings` | ridicată, cu vibrație | avertizările privind limitele |
+
+---
+
+## 5. Stocarea locală
+
+Bază de date **SQLite**, accesată prin **Room**. Fișier: `tahoapp.db`, versiunea schemei **4**.
+
+### `events` — jurnalul, sursa de adevăr
+
+| Coloană | Tip | Conținut |
+|---|---|---|
+| `id` | INTEGER | Index intern, autoincrementat |
+| `uuid` | TEXT, unic | Identificator global, generat pe telefon |
+| `type` | TEXT | `SHIFT_STARTED`, `SHIFT_ENDED`, `STATUS_CHANGED`, `HISTORY_DECLARED`, `CORRECTION` |
+| `occurredAtUtc` | INTEGER | Momentul faptului, milisecunde UTC |
+| `recordedAtUtc` | INTEGER | Momentul scrierii |
+| `payloadJson` | TEXT | Date specifice tipului |
+| `deviceId` | TEXT | Dispozitivul emitent |
+| `correctsUuid` | TEXT | Doar pentru corecții |
+| `synced` | INTEGER | Confirmat de server |
+
+**Singurele operații permise sunt inserarea și marcarea sincronizării.** Nu există `UPDATE` pe conținut, nu există `DELETE`. Inserarea ignoră conflictele pe `uuid`, deci este idempotentă.
+
+### `location_points` — pozițiile brute
+
+Aproximativ **6.700 de rânduri pe zi** la intervalul măsurat, în jur de 2 MB. Este singurul tabel din care se poate șterge: pozițiile sunt date de diagnostic, nu evidență de timp de muncă.
+
+Politica de retenție prevăzută: **30 de zile**.
+
+### Preferințe locale
+
+Nu conțin date de evidență. Doar: dacă întrebarea despre orele anterioare a fost pusă, ultimul număr de înmatriculare, ultimul kilometraj, modul de utilizare.
+
+---
+
+## 6. Fișierele exportate
+
+Format **CSV**, separator **punct și virgulă**, codificare **UTF-8 cu marcaj BOM**, numere cu **virgulă zecimală** — convenția europeană, citită corect de Excel în setare românească.
+
+Salvate simultan în folderul public **Descărcări** (prin MediaStore, fără permisiune pe Android 10+) și în folderul aplicației.
+
+### `TahoApp-activitati-AAAALLZZ-HHMMSS.csv`
+
+| Coloană | Conținut | Exemplu |
+|---|---|---|
+| `nr` | Număr de ordine | `199` |
+| `stare` | `Condus`, `Repaus`, `Alta munca`, `Disponibil` | `Condus` |
+| `inceput` | Data și ora, **ora locală** | `2026-09-10 14:52:46` |
+| `sfarsit` | Idem, sau `in curs` | `2026-09-10 15:16:08` |
+| `durata` | `HH:MM:SS` | `00:23:22` |
+| `durata_minute` | Întreg | `23` |
+| `distanta_km` | Două zecimale | `22,12` |
+| `viteza_max_kmh` | O zecimală | `96,0` |
+| `puncte` | Poziții care au contribuit | `137` |
+
+Distanța și viteza maximă se obțin interogând pozițiile care cad în intervalul perioadei, nu se acumulează în memorie.
+
+### `TahoApp-pozitii-AAAALLZZ-HHMMSS.csv`
+
+| Coloană | Conținut | Exemplu |
+|---|---|---|
+| `id` | Număr de ordine | `71058` |
+| `timp` | Data și ora, ora locală | `2026-09-10 18:33:15` |
+| `latitudine` | Șase zecimale | `28,390943` |
+| `longitudine` | Șase zecimale | `-16,505388` |
+| `viteza_kmh` | O zecimală | `0,3` |
+| `pas_m` | Distanța față de poziția anterioară | `0,3` |
+| `precizie_m` | Raza de eroare raportată | `10,1` |
+| `altitudine_m` | Metri | `515,0` |
+| `directie` | Grade, `-1` dacă lipsește | `-1` |
+
+> **Atenție la deschiderea în Excel:** dacă un fișier conține și virgulă zecimală, și separator punct-și-virgulă, importul trebuie făcut cu setările regionale românești. Altfel coordonatele se transformă în numere întregi de opt cifre.
+
+---
+
+## 7. Comportament măsurat
+
+Valori obținute dintr-o perioadă de zece zile de funcționare continuă, 01–10 septembrie 2026.
+
+| Mărime | Valoare |
+|---|---|
+| Poziții înregistrate | 71.059 |
+| Evenimente în jurnal | 207 |
+| Perioade rezultate | 201 |
+| Interval real între poziții | 12,8 s în medie |
+| Precizie mediană, staționar | 6,7 m |
+| Precizie mediană, în deplasare | 11,3 m |
+| Întreruperi de înregistrare peste 3 min | 14, totalizând 5 h |
+
+### Rata erorilor în staționare
+
+| Mărime | Valoare |
+|---|---|
+| Poziții în raza de 150 m de locul de staționare | 63% din total |
+| Dintre acestea, cu viteză raportată peste 5 km/h | **3,51%** |
+| Viteza maximă absurdă raportată în staționare | **668,6 km/h** |
+| Vârfuri formate dintr-un singur punct izolat | **67%** |
+| Serii de cel puțin 60 s de mișcare susținută, în staționare | 10, în zece zile |
+
+Concluzia care rezultă: **filtrarea după precizie este ineficientă** — pentru a elimina jumătate din vârfurile false s-ar pierde a zecea parte din pozițiile reale de conducere. **Filtrarea după persistență este eficientă** — două treimi din vârfuri sunt puncte izolate, care dispar cerând mișcare susținută.
+
+---
+
+## 8. Cerințe de sistem
+
+| Element | Valoare |
+|---|---|
+| Versiune minimă Android | 8.0, API 26 |
+| Versiune țintă | Android 14, API 34 |
+| Limbaj | Kotlin 2.0.20 |
+| Interfață | Jetpack Compose |
+| Bază de date | Room 2.6.1 peste SQLite |
+| Poziționare | Google Play Services Location 21.3.0 |
+
+**Permisiuni solicitate:** localizare precisă și aproximativă, localizare în fundal, serviciu în prim-plan de tip localizare, notificări, blocare de trezire. Scrierea în stocarea externă este cerută doar pe Android 9 și mai vechi.
+
+**Permisiunea de acces la internet nu este solicitată.** Aplicația nu conține nicio bibliotecă de rețea și niciun apel către o adresă externă. Funcționarea fără conexiune nu este o proprietate testată, ci una garantată prin construcție.
+
+---
+
+## 9. Mecanisme de robustețe
+
+| Mecanism | Valoare | Rol |
+|---|---|---|
+| Supravegherea serviciului | la **15 min**, prin WorkManager | Repornește serviciul dacă sistemul l-a oprit. Nu repornește dacă utilizatorul l-a oprit el însuși |
+| Reluarea stării la pornire | din ultimul eveniment din jurnal | Automatul de detectare se aliniază la jurnal, altfel cele două rămân în dezacord |
+| Prag de implauzibilitate | **24 h** de conducere deschisă | Semnalează o anomalie de înregistrare, nu o încălcare |
+
+## 10. Corecții aplicate în versiunea 0.2
+
+Toate au aceeași cauză de fond: **o stare care trebuia să fie stabilă era recalculată din momentul curent.**
+
+| Corecție | Simptomul pe care îl elimină |
+|---|---|
+| Anularea ferestrei de oprire cere mișcare susținută | 3 h 37 min de „condus" fără deplasare, în 17 perioade |
+| Tact independent de eșantioane | 5 h fără evaluare, în 14 întreruperi de semnal |
+| Starea automatului reluată din jurnal | Zi de conducere rămasă deschisă 4 zile și jumătate |
+| Încălcarea datată cu momentul depășirii | Zeci de notificări pe zi pentru una și aceeași depășire |
+| Memoria notificărilor persistă | Reemitere completă după fiecare repornire |
+| Interval minim între notificări | Plasă de siguranță |
+| Filtru de precizie pentru decizie | Vârfuri false provenite din poziții imprecise |
+| Supravegherea serviciului | Întreruperile impuse de sistem |
+
+Verificate prin **104 teste unitare**, dintre care 15 adăugate special pentru aceste corecții.

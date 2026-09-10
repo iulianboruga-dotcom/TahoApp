@@ -22,7 +22,10 @@ data class DailyPeriod(
     val end: Instant?,
     val driving: Duration,
     val limit: Duration,
-    val usedExtension: Boolean
+    val usedExtension: Boolean,
+
+    /** Momentul in care conducerea a depasit limita; nul daca nu a depasit-o. */
+    val exceededAt: Instant? = null
 ) {
     val isCurrent: Boolean get() = end == null
     val exceeded: Boolean get() = driving > limit
@@ -35,7 +38,16 @@ data class DrivingLimitsResult(
     val extensionsUsedThisWeek: Int,
     val weeklyDriving: Duration,
     val biweeklyDriving: Duration,
-    val violations: List<Violation>
+    val violations: List<Violation>,
+
+    /**
+     * Adevarat daca perioada de conducere in curs dureaza de peste 24 de ore.
+     *
+     * Nu este un fapt juridic, ci semnul ca ceva nu s-a inregistrat corect:
+     * fie a lipsit un repaus zilnic, fie detectarea a esuat. Interfata trebuie
+     * sa marcheze cifrele ca fiind nesigure, in loc sa afiseze un total absurd.
+     */
+    val dailyPeriodImplausible: Boolean = false
 ) {
     val dailyDriving: Duration
         get() = currentDaily?.driving ?: Duration.ZERO
@@ -57,6 +69,7 @@ data class DrivingLimitsResult(
     val remainingBiweekly: Duration
         get() = RegulationLimits.BIWEEKLY_DRIVING_MAX.minus(biweeklyDriving)
             .coerceAtLeast(Duration.ZERO)
+
 }
 
 /**
@@ -75,11 +88,19 @@ data class DrivingLimitsResult(
  * 3. **Limita bisaptamanala poate fi mai restrictiva decat cea saptamanala.**
  *    Un sofer care a condus 40 de ore saptamana trecuta nu mai are 56 de ore
  *    disponibile, ci 50, pentru ca plafonul de 90 de ore il taie mai devreme.
+ *
+ * O incalcare se dateaza cu **momentul in care limita a fost depasita**, nu cu
+ * momentul evaluarii. Altfel identitatea ei s-ar schimba la fiecare recalculare,
+ * iar orice mecanism care o urmareste — notificarile, de exemplu — ar trata-o
+ * de fiecare data ca pe una noua.
  */
 object DrivingLimitsAnalyzer {
 
     /** Durata minima a unui repaus care incheie perioada de conducere zilnica. */
     private val DAILY_REST_THRESHOLD = RegulationLimits.DAILY_REST_REDUCED
+
+    /** Peste aceasta durata, o perioada de conducere deschisa este o anomalie de date. */
+    private val IMPLAUSIBLE_DAY: Duration = Duration.ofHours(24)
 
     fun analyze(
         activities: List<Activity>,
@@ -89,6 +110,7 @@ object DrivingLimitsAnalyzer {
 
         val sorted = activities.sortedBy { it.start }
         val week = CalendarWeek.containing(now)
+        val biweek = week.withPrevious()
 
         val periods = buildDailyPeriods(sorted, now)
         val violations = mutableListOf<Violation>()
@@ -102,6 +124,7 @@ object DrivingLimitsAnalyzer {
         // extensii cunoscut soferului cand porneste la drum. Alegerea e
         // consemnata aici tocmai pentru ca nu decurge din text.
         val extensionsPerWeek = mutableMapOf<Instant, Int>()
+
         val evaluated = periods.map { period ->
             val periodWeek = CalendarWeek.containing(period.start).start
             val used = extensionsPerWeek.getOrDefault(periodWeek, 0)
@@ -113,16 +136,22 @@ object DrivingLimitsAnalyzer {
             }
 
             val usedExtension = period.driving > RegulationLimits.DAILY_DRIVING_MAX
-            if (usedExtension) {
-                extensionsPerWeek[periodWeek] = used + 1
-            }
+            if (usedExtension) extensionsPerWeek[periodWeek] = used + 1
 
-            val evaluatedPeriod = period.copy(limit = limit, usedExtension = usedExtension)
+            val exceededAt = if (period.driving > limit) {
+                crossingInstant(sorted, period.start, period.end ?: now, limit, Duration.ZERO, now)
+            } else null
+
+            val evaluatedPeriod = period.copy(
+                limit = limit,
+                usedExtension = usedExtension,
+                exceededAt = exceededAt
+            )
 
             if (evaluatedPeriod.exceeded) {
                 violations += Violation(
                     type = ViolationType.DAILY_DRIVING,
-                    occurredAt = evaluatedPeriod.end ?: now,
+                    occurredAt = exceededAt ?: evaluatedPeriod.end ?: period.start,
                     limit = limit,
                     actual = evaluatedPeriod.driving
                 )
@@ -134,15 +163,17 @@ object DrivingLimitsAnalyzer {
         val weeklyDriving = sorted.drivingWithin(week.start, week.end, now)
             .plus(carriedOver.currentWeek)
 
-        val biweeklyDriving = sorted
-            .drivingWithin(week.withPrevious().start, week.withPrevious().end, now)
+        val biweeklyDriving = sorted.drivingWithin(biweek.start, biweek.end, now)
             .plus(carriedOver.currentWeek)
             .plus(carriedOver.previousWeek)
 
         if (weeklyDriving > RegulationLimits.WEEKLY_DRIVING_MAX) {
             violations += Violation(
                 type = ViolationType.WEEKLY_DRIVING,
-                occurredAt = now,
+                occurredAt = crossingInstant(
+                    sorted, week.start, week.end,
+                    RegulationLimits.WEEKLY_DRIVING_MAX, carriedOver.currentWeek, now
+                ) ?: week.start,
                 limit = RegulationLimits.WEEKLY_DRIVING_MAX,
                 actual = weeklyDriving
             )
@@ -151,7 +182,11 @@ object DrivingLimitsAnalyzer {
         if (biweeklyDriving > RegulationLimits.BIWEEKLY_DRIVING_MAX) {
             violations += Violation(
                 type = ViolationType.BIWEEKLY_DRIVING,
-                occurredAt = now,
+                occurredAt = crossingInstant(
+                    sorted, biweek.start, biweek.end,
+                    RegulationLimits.BIWEEKLY_DRIVING_MAX,
+                    carriedOver.currentWeek + carriedOver.previousWeek, now
+                ) ?: biweek.start,
                 limit = RegulationLimits.BIWEEKLY_DRIVING_MAX,
                 actual = biweeklyDriving
             )
@@ -163,8 +198,45 @@ object DrivingLimitsAnalyzer {
             extensionsUsedThisWeek = extensionsPerWeek.getOrDefault(week.start, 0),
             weeklyDriving = weeklyDriving,
             biweeklyDriving = biweeklyDriving,
-            violations = violations
+            violations = violations,
+            dailyPeriodImplausible = evaluated.lastOrNull { it.isCurrent }?.let {
+                Duration.between(it.start, now) > IMPLAUSIBLE_DAY
+            } ?: false
         )
+    }
+
+    /**
+     * Momentul in care conducerea acumulata intr-un interval depaseste o limita.
+     *
+     * Se parcurg perioadele de conducere in ordine, adunand durata fiecareia.
+     * Cand suma trece de limita, momentul cautat se afla **in interiorul**
+     * perioadei curente: la inceputul ei, plus cat mai lipsea pana la limita.
+     *
+     * [alreadyAccumulated] permite includerea orelor declarate manual, care s-au
+     * consumat inaintea oricarei perioade inregistrate.
+     */
+    private fun crossingInstant(
+        activities: List<Activity>,
+        from: Instant,
+        to: Instant,
+        limit: Duration,
+        alreadyAccumulated: Duration,
+        now: Instant
+    ): Instant? {
+        var accumulated = alreadyAccumulated
+        if (accumulated > limit) return from
+
+        for (activity in activities.filter { it.status.isDriving }) {
+            val slice = activity.durationWithin(from, to, now)
+            if (slice.isZero) continue
+
+            if (accumulated + slice > limit) {
+                val remaining = limit.minus(accumulated)
+                return maxOf(activity.start, from).plus(remaining)
+            }
+            accumulated += slice
+        }
+        return null
     }
 
     /**
@@ -176,7 +248,6 @@ object DrivingLimitsAnalyzer {
 
         var periodStart: Instant? = null
         var driving = Duration.ZERO
-        var lastMoment: Instant? = null
 
         fun close(at: Instant) {
             val begin = periodStart ?: return
@@ -196,27 +267,22 @@ object DrivingLimitsAnalyzer {
 
             if (activity.status == DriverStatus.REST && length >= DAILY_REST_THRESHOLD) {
                 close(activity.start)
-                lastMoment = activity.end ?: now
                 continue
             }
 
             if (periodStart == null) periodStart = activity.start
             if (activity.status.isDriving) driving += length
-            lastMoment = activity.end ?: now
         }
 
         // Perioada in curs ramane deschisa.
-        if (periodStart != null) {
+        periodStart?.let {
             periods += DailyPeriod(
-                start = periodStart!!,
+                start = it,
                 end = null,
                 driving = driving,
                 limit = RegulationLimits.DAILY_DRIVING_MAX,
                 usedExtension = false
             )
-        } else if (lastMoment != null) {
-            // Soferul se afla in repaus zilnic: nu exista perioada deschisa.
-            // Nu se adauga nimic; currentDaily va fi nul.
         }
 
         return periods

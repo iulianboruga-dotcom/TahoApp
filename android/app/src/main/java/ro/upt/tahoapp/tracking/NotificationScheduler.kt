@@ -10,39 +10,73 @@ import ro.upt.tahoapp.TahoApplication
 import ro.upt.tahoapp.domain.model.ViolationType
 import ro.upt.tahoapp.domain.notifications.DriverWarning
 import java.time.Duration
+import java.time.Instant
 
 /**
  * Afiseaza avertizarile catre sofer.
  *
- * Primeste lista conditiilor adevarate la momentul curent si emite notificare
- * numai pentru cele care nu erau adevarate la evaluarea precedenta. Astfel
- * avertizarea apare o singura data la trecerea pragului, dar reapare daca
- * pragul e depasit din nou dupa o pauza.
+ * Primeste conditiile adevarate la momentul curent si emite notificare numai
+ * pentru cele care nu erau adevarate la evaluarea precedenta.
  *
- * Textele sunt formate aici, nu in stratul de domeniu: acolo se transmite
- * doar faptul si datele lui.
+ * Doua masuri impiedica repetarea:
+ *
+ * 1. **Memoria supravietuieste repornirii serviciului.** Lista celor deja afisate
+ *    se pastreaza in preferinte. Fara aceasta, fiecare dintre reporniri — au fost
+ *    masurate paisprezece in zece zile — ar reemite tot ce este inca valabil.
+ *
+ * 2. **Interval minim intre doua notificari de acelasi tip.** Plasa de siguranta
+ *    pentru cazul in care o cheie scapa totusi.
+ *
+ * Motivul pentru care lucrurile astea conteaza nu e estetic: cincizeci de
+ * notificari pe zi invata utilizatorul sa le stearga fara sa le citeasca, inclusiv
+ * pe cea care chiar conteaza — avertizarea cu cincisprezece minute inainte de
+ * pauza obligatorie.
  */
 class NotificationScheduler(private val context: Context) {
 
-    private var shown: Set<String> = emptySet()
+    private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     private val manager: NotificationManager
         get() = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
-    fun process(warnings: List<DriverWarning>) {
-        val current = warnings.associateBy { it.key }
-
-        (current.keys - shown).forEach { key ->
-            current[key]?.let { show(it) }
+    private var shown: Set<String>
+        get() = prefs.getStringSet(KEY_SHOWN, emptySet()) ?: emptySet()
+        set(value) {
+            prefs.edit().putStringSet(KEY_SHOWN, value).apply()
         }
 
+    fun process(warnings: List<DriverWarning>, now: Instant = Instant.now()) {
+        val current = warnings.associateBy { it.key }
+        val alreadyShown = shown
+
+        (current.keys - alreadyShown).forEach { key ->
+            val warning = current[key] ?: return@forEach
+            if (withinCooldown(warning, now)) return@forEach
+
+            show(warning)
+            markShown(warning, now)
+        }
+
+        // Cheile care nu mai sunt valabile se uita, ca sa poata reaparea daca
+        // situatia se repeta: o a doua pauza obligatorie e o avertizare noua.
         shown = current.keys
     }
 
-    /** La oprirea monitorizarii se uita ce s-a afisat, ca la reluare sa se reevalueze. */
-    fun reset() {
-        shown = emptySet()
+    // ------------------------------------------------------------------- interne
+
+    private fun withinCooldown(warning: DriverWarning, now: Instant): Boolean {
+        val last = prefs.getLong(cooldownKey(warning), 0L)
+        if (last == 0L) return false
+        return Duration.between(Instant.ofEpochMilli(last), now) < COOLDOWN
     }
+
+    private fun markShown(warning: DriverWarning, now: Instant) {
+        prefs.edit().putLong(cooldownKey(warning), now.toEpochMilli()).apply()
+    }
+
+    /** Intervalul minim se aplica pe tipul avertizarii, nu pe cheia ei exacta. */
+    private fun cooldownKey(warning: DriverWarning): String =
+        "cooldown-" + warning.key.substringBeforeLast('-')
 
     private fun show(warning: DriverWarning) {
         val (title, text, urgent) = describe(warning)
@@ -104,7 +138,7 @@ class NotificationScheduler(private val context: Context) {
         is DriverWarning.LimitExceeded -> Triple(
             "Limita depasita",
             "${warning.type.describe()} — depasire cu ${warning.exceededBy.short()}. " +
-                "Depasirea a fost consemnata.",
+                "Depasirea a fost consemnata si ramane vizibila in aplicatie.",
             true
         )
     }
@@ -122,5 +156,13 @@ class NotificationScheduler(private val context: Context) {
         val minutes = coerceAtLeast(Duration.ZERO).toMinutes()
         return if (minutes >= 60) "%d h %02d min".format(minutes / 60, minutes % 60)
         else "$minutes min"
+    }
+
+    private companion object {
+        const val PREFS = "tahoapp-notifications"
+        const val KEY_SHOWN = "shown"
+
+        /** Interval minim intre doua notificari de acelasi tip. */
+        val COOLDOWN: Duration = Duration.ofMinutes(30)
     }
 }

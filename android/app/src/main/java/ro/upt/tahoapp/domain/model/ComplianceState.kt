@@ -35,6 +35,14 @@ data class ComplianceState(
     /** Adevarat cat timp istoricul anterior instalarii nu a fost declarat. */
     val weeklyFiguresApproximate: Boolean,
 
+    /**
+     * Adevarat cand perioada de conducere in curs dureaza de peste 24 de ore.
+     *
+     * Semnaleaza o anomalie de inregistrare, nu o incalcare: nimeni nu conduce
+     * 28 de ore fara repaus. Cifrele zilnice trebuie prezentate ca nesigure.
+     */
+    val dailyFiguresImplausible: Boolean = false,
+
     /** Repaus datorat pentru repausurile saptamanale reduse; zero daca nu exista. */
     val restCompensationOwed: Duration = Duration.ZERO,
 

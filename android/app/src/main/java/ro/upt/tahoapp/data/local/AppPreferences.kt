@@ -39,6 +39,16 @@ class AppPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_PERSONAL, true)
         set(value) = prefs.edit().putBoolean(KEY_PERSONAL, value).apply()
 
+    /**
+     * Utilizatorul a cerut monitorizarea si nu a oprit-o.
+     *
+     * Distinge oprirea voita de cea impusa de sistem. Mecanismul de supraveghere
+     * reporneste serviciul numai in al doilea caz.
+     */
+    var trackingDesired: Boolean
+        get() = prefs.getBoolean(KEY_DESIRED, false)
+        set(value) = prefs.edit().putBoolean(KEY_DESIRED, value).apply()
+
     var driverName: String
         get() = prefs.getString(KEY_DRIVER, "") ?: ""
         set(value) = prefs.edit().putString(KEY_DRIVER, value).apply()
@@ -49,5 +59,6 @@ class AppPreferences(context: Context) {
         const val KEY_ODOMETER = "lastOdometer"
         const val KEY_PERSONAL = "personalDevice"
         const val KEY_DRIVER = "driverName"
+        const val KEY_DESIRED = "trackingDesired"
     }
 }

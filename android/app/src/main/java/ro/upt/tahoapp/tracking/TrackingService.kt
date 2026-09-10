@@ -19,14 +19,17 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import ro.upt.tahoapp.MainActivity
 import ro.upt.tahoapp.TahoApplication
 import ro.upt.tahoapp.data.AppDatabase
 import ro.upt.tahoapp.data.LocationPoint
+import ro.upt.tahoapp.data.local.AppPreferences
 import ro.upt.tahoapp.data.local.DeviceId
 import ro.upt.tahoapp.data.local.EventFactory
 import ro.upt.tahoapp.data.local.RoomEventRepository
@@ -46,10 +49,9 @@ import java.time.Instant
  * Serviciu de tip foreground care primeste pozitiile de la Location API si
  * consemneaza schimbarile de stare in jurnalul de evenimente.
  *
- * Fata de varianta anterioara, serviciul nu mai deschide si nu mai inchide
- * perioade: adauga un singur eveniment la fiecare tranzitie confirmata.
- * Perioadele rezulta din parcurgerea jurnalului, deci nu exista nicio
- * operatie de modificare (decizia DA-7).
+ * Serviciul nu deschide si nu inchide perioade: adauga un singur eveniment la
+ * fiecare tranzitie confirmata. Perioadele rezulta din parcurgerea jurnalului,
+ * deci nu exista nicio operatie de modificare (decizia DA-7).
  */
 class TrackingService : Service() {
 
@@ -58,12 +60,16 @@ class TrackingService : Service() {
     private lateinit var db: AppDatabase
     private lateinit var events: RoomEventRepository
     private lateinit var factory: EventFactory
+    private lateinit var prefs: AppPreferences
+    private lateinit var notifications: NotificationScheduler
 
     private val tracker = SegmentTracker()
     private val engine = RuleEngine561()
     private var carriedOver = CarriedOverHours.NONE
-    private lateinit var notifications: NotificationScheduler
     private var lastLocation: Location? = null
+
+    /** Intervalul aplicat in acest moment; se schimba odata cu starea. */
+    private var appliedIntervalMs = DRIVING_INTERVAL_MS
 
     private val callback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
@@ -78,6 +84,7 @@ class TrackingService : Service() {
         db = AppDatabase.get(this)
         events = RoomEventRepository(db.eventDao())
         factory = EventFactory(DeviceId.get(this))
+        prefs = AppPreferences(this)
         notifications = NotificationScheduler(this)
         client = LocationServices.getFusedLocationProviderClient(this)
     }
@@ -85,78 +92,111 @@ class TrackingService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForeground(NOTIFICATION_ID, buildNotification(DriverStatus.REST, Duration.ZERO))
         _isRunning.value = true
+        prefs.trackingDesired = true
+        TrackingWatchdog.schedule(this)
 
         scope.launch {
-            // Starea curenta se reia din jurnal; daca nu exista niciun
-            // eveniment, tura incepe in repaus.
-            val last = events.lastStatusEvent()
-            val status = (last?.payload as? EventPayload.StatusChanged)?.status
-            if (status == null) {
-                events.append(
-                    factory.statusChanged(DriverStatus.REST, Instant.now(), ActivitySource.GPS)
-                )
-                _currentStatus.value = DriverStatus.REST
-                _statusSince.value = Instant.now()
-            } else {
-                _currentStatus.value = status
-                _statusSince.value = last.occurredAt
-            }
-
-            // Orele declarate de sofer inaintea instalarii (CF28-CF32) se
-            // regasesc in jurnal si trebuie incluse in contoarele saptamanale.
-            events.since(engine.requiredWindow(Instant.now()))
-                .lastOrNull { it.type == EventType.HISTORY_DECLARED }
-                ?.let { declared ->
-                    (declared.payload as? EventPayload.HistoryDeclared)?.let { p ->
-                        carriedOver = CarriedOverHours(
-                            currentWeek = Duration.ofMinutes(p.currentWeekMinutes),
-                            previousWeek = Duration.ofMinutes(p.previousWeekMinutes),
-                            declared = true
-                        )
-                    }
-                }
+            restoreFromJournal()
+            startLocationUpdates(appliedIntervalMs)
+            runTicker()
         }
 
-        // Starea aleasa manual de sofer trebuie sa alinieze si automatul de
-        // detectare: altfel acesta ar crede in continuare ca soferul conduce
-        // si ar emite o tranzitie catre repaus peste cinci minute, anuland
-        // alegerea utilizatorului.
         scope.launch {
             manualOverrides.collect { status ->
                 tracker.overrideState(status)
                 _currentStatus.value = status
                 _statusSince.value = Instant.now()
+                applyIntervalFor(status)
                 updateNotification()
             }
         }
 
-        startLocationUpdates()
         return START_STICKY
     }
 
     override fun onDestroy() {
-        notifications.reset()
         client.removeLocationUpdates(callback)
         _isRunning.value = false
         scope.cancel()
         super.onDestroy()
     }
 
-    private fun startLocationUpdates() {
-        val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, UPDATE_INTERVAL_MS)
-            .setMinUpdateIntervalMillis(MIN_UPDATE_INTERVAL_MS)
+    // ------------------------------------------------------------- initializare
+
+    /**
+     * Reia starea din jurnal si **aliniaza automatul de detectare la ea**.
+     *
+     * Pasul al doilea este esential. Fara el, automatul porneste din repaus in
+     * timp ce jurnalul spune ca soferul conduce; din acel moment cele doua nu mai
+     * sunt de acord, tranzitiile nu se mai emit, iar perioada ramane deschisa la
+     * nesfarsit. Pe zece zile de functionare, cu paisprezece reporniri impuse de
+     * sistem, efectul a fost o zi de conducere deschisa patru zile si jumatate.
+     */
+    private suspend fun restoreFromJournal() {
+        val recent = events.since(engine.requiredWindow(Instant.now()))
+
+        val lastStatus = recent.lastOrNull { it.type == EventType.STATUS_CHANGED }
+        val status = (lastStatus?.payload as? EventPayload.StatusChanged)?.status
+
+        if (status == null) {
+            val now = Instant.now()
+            events.append(factory.statusChanged(DriverStatus.REST, now, ActivitySource.GPS))
+            applyState(DriverStatus.REST, now)
+        } else {
+            applyState(status, lastStatus.occurredAt)
+        }
+
+        // Orele declarate de sofer inaintea instalarii (CF28-CF32).
+        recent.lastOrNull { it.type == EventType.HISTORY_DECLARED }
+            ?.let { declared ->
+                (declared.payload as? EventPayload.HistoryDeclared)?.let { p ->
+                    carriedOver = CarriedOverHours(
+                        currentWeek = Duration.ofMinutes(p.currentWeekMinutes),
+                        previousWeek = Duration.ofMinutes(p.previousWeekMinutes),
+                        declared = true
+                    )
+                }
+            }
+    }
+
+    private fun applyState(status: DriverStatus, since: Instant) {
+        tracker.overrideState(status)
+        _currentStatus.value = status
+        _statusSince.value = since
+        applyIntervalFor(status)
+    }
+
+    // ------------------------------------------------------------------- pozitii
+
+    private fun startLocationUpdates(intervalMs: Long) {
+        val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, intervalMs)
+            .setMinUpdateIntervalMillis(intervalMs / 2)
             .setWaitForAccurateLocation(false)
             .build()
 
         try {
+            client.removeLocationUpdates(callback)
             client.requestLocationUpdates(request, callback, mainLooper)
+            appliedIntervalMs = intervalMs
         } catch (e: SecurityException) {
             stopSelf()
         }
     }
 
+    /**
+     * Interval adaptiv: des in timpul condusului, rar in repaus.
+     *
+     * In repaus nu se pierde nimic — o schimbare de stare cere oricum un minut de
+     * miscare sustinuta pentru a fi confirmata — dar se economiseste baterie.
+     */
+    private fun applyIntervalFor(status: DriverStatus) {
+        val wanted = if (status == DriverStatus.DRIVING) DRIVING_INTERVAL_MS else RESTING_INTERVAL_MS
+        if (wanted != appliedIntervalMs) startLocationUpdates(wanted)
+    }
+
     private fun handleLocation(location: Location) {
-        if (location.hasAccuracy() && location.accuracy > MAX_ACCURACY_METERS) return
+        val accuracy = if (location.hasAccuracy()) location.accuracy else Float.MAX_VALUE
+        if (accuracy > MAX_STORED_ACCURACY_METERS) return
 
         val time = System.currentTimeMillis()
         val speedKmh = resolveSpeedKmh(location)
@@ -164,17 +204,6 @@ class TrackingService : Service() {
         lastLocation = location
 
         scope.launch {
-            val transition = tracker.onSample(time, speedKmh)
-
-            if (transition != null) {
-                // Momentul consemnat este cel in care a inceput conditia,
-                // nu cel in care s-a confirmat.
-                val at = Instant.ofEpochMilli(transition.atMillis)
-                events.append(factory.statusChanged(transition.newState, at, ActivitySource.GPS))
-                _currentStatus.value = transition.newState
-                _statusSince.value = at
-            }
-
             db.locationPointDao().insert(
                 LocationPoint(
                     timeUtc = time,
@@ -182,11 +211,17 @@ class TrackingService : Service() {
                     longitude = location.longitude,
                     speedKmh = speedKmh,
                     stepMeters = stepMeters,
-                    accuracyMeters = if (location.hasAccuracy()) location.accuracy else -1f,
+                    accuracyMeters = accuracy,
                     altitude = if (location.hasAltitude()) location.altitude else 0.0,
                     bearing = if (location.hasBearing()) location.bearing else -1f
                 )
             )
+
+            // Pozitiile imprecise se pastreaza, dar nu influenteaza starea:
+            // o masuratoare in care nu ai incredere e mai rea decat lipsa ei.
+            if (accuracy <= MAX_DECISION_ACCURACY_METERS) {
+                tracker.onSample(time, speedKmh)?.let { applyTransition(it) }
+            }
 
             updateNotification()
             evaluateWarnings()
@@ -194,19 +229,28 @@ class TrackingService : Service() {
     }
 
     /**
-     * Recalculeaza situatia de conformitate si emite avertizarile care au
-     * devenit valabile.
+     * Tact independent de sosirea pozitiilor.
      *
-     * Se executa in serviciu, nu in interfata, pentru ca avertizarile trebuie
-     * sa ajunga la sofer si cu aplicatia inchisa (CF17) — exact situatia in
-     * care ii sunt cele mai utile.
+     * Fara el, conditia de oprire se evalueaza doar cand vine un esantion nou.
+     * Cand semnalul se pierde — au fost masurate paisprezece intreruperi, cinci
+     * ore in total — nu se evalueaza nimic, iar perioada ramane deschisa desi
+     * vehiculul stationeaza de mult.
      */
-    private suspend fun evaluateWarnings() {
-        val now = Instant.now()
-        val recent = events.since(engine.requiredWindow(now))
-        val activities = ActivityProjector.project(recent, now)
-        val state = engine.evaluate(activities, carriedOver, now)
-        notifications.process(WarningEvaluator.evaluate(state))
+    private suspend fun runTicker() {
+        while (scope.isActive) {
+            delay(TICK_INTERVAL_MS)
+            tracker.onTick(System.currentTimeMillis())?.let { applyTransition(it) }
+            updateNotification()
+            evaluateWarnings()
+        }
+    }
+
+    private suspend fun applyTransition(transition: SegmentTracker.Transition) {
+        val at = Instant.ofEpochMilli(transition.atMillis)
+        events.append(factory.statusChanged(transition.newState, at, ActivitySource.GPS))
+        _currentStatus.value = transition.newState
+        _statusSince.value = at
+        applyIntervalFor(transition.newState)
     }
 
     private fun resolveSpeedKmh(location: Location): Double = when {
@@ -218,6 +262,25 @@ class TrackingService : Service() {
         }
         else -> 0.0
     }
+
+    // ---------------------------------------------------------------- avertizari
+
+    /**
+     * Recalculeaza situatia de conformitate si emite avertizarile devenite valabile.
+     *
+     * Se executa in serviciu, nu in interfata, pentru ca avertizarile trebuie sa
+     * ajunga la sofer si cu aplicatia inchisa (CF17) — exact situatia in care ii
+     * sunt cele mai utile.
+     */
+    private suspend fun evaluateWarnings() {
+        val now = Instant.now()
+        val recent = events.since(engine.requiredWindow(now))
+        val activities = ActivityProjector.project(recent, now)
+        val state = engine.evaluate(activities, carriedOver, now)
+        notifications.process(WarningEvaluator.evaluate(state), now)
+    }
+
+    // -------------------------------------------------------------- notificarea
 
     private fun updateNotification() {
         val since = _statusSince.value ?: return
@@ -235,7 +298,7 @@ class TrackingService : Service() {
             DriverStatus.AVAILABILITY -> "Disponibil"
             DriverStatus.REST -> "Repaus"
         }
-        val minutes = elapsed.toMinutes()
+        val minutes = elapsed.coerceAtLeast(Duration.ZERO).toMinutes()
         val text = "De %d h %02d min".format(minutes / 60, minutes % 60)
 
         val pendingIntent = PendingIntent.getActivity(
@@ -256,9 +319,21 @@ class TrackingService : Service() {
 
     companion object {
         private const val NOTIFICATION_ID = 1001
-        private const val UPDATE_INTERVAL_MS = 10_000L
-        private const val MIN_UPDATE_INTERVAL_MS = 5_000L
-        private const val MAX_ACCURACY_METERS = 50f
+
+        /** Interval de solicitare a pozitiei in timpul condusului. */
+        private const val DRIVING_INTERVAL_MS = 10_000L
+
+        /** Interval in repaus: mai rar, pentru economie de baterie. */
+        private const val RESTING_INTERVAL_MS = 30_000L
+
+        /** Ritmul evaluarii independente de esantioane. */
+        private const val TICK_INTERVAL_MS = 30_000L
+
+        /** Peste aceasta eroare, pozitia nu se salveaza deloc. */
+        private const val MAX_STORED_ACCURACY_METERS = 50f
+
+        /** Peste aceasta eroare, pozitia se salveaza dar nu influenteaza starea. */
+        private const val MAX_DECISION_ACCURACY_METERS = 25f
 
         private val _isRunning = MutableStateFlow(false)
         val isRunning: StateFlow<Boolean> = _isRunning
@@ -280,6 +355,8 @@ class TrackingService : Service() {
         }
 
         fun stop(context: Context) {
+            AppPreferences(context).trackingDesired = false
+            TrackingWatchdog.cancel(context)
             context.stopService(Intent(context, TrackingService::class.java))
         }
     }
