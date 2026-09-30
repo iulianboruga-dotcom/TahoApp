@@ -22,12 +22,5 @@ out/
 *.apk
 *.aab
 
-# Date cu caracter personal — depozitul este public
-#
-# Fișierul de poziții conține coordonate la rezoluție de zece secunde, dintre
-# care majoritatea în jurul locuinței. Din el se poate deduce unde locuiește
-# utilizatorul și la ce ore pleacă și se întoarce.
-position_files/TahoApp-pozitii-*.csv
-
 # Documente de practică: date personale, semnături, documentele altor studenți.
 facultate/
