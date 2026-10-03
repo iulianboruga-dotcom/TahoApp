@@ -11,9 +11,11 @@ import androidx.core.content.FileProvider
 import ro.upt.tahoapp.data.AppDatabase
 import ro.upt.tahoapp.domain.model.Activity
 import ro.upt.tahoapp.domain.model.DriverStatus
+import ro.upt.tahoapp.domain.rules.CalendarWeek
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -37,6 +39,16 @@ object CsvExporter {
     private val FILE_STAMP = DateTimeFormatter
         .ofPattern("yyyyMMdd-HHmmss")
         .withZone(ZoneId.systemDefault())
+
+    /**
+     * Eticheta saptamanii, in UTC.
+     *
+     * Granita saptamanii este definita in UTC de regulament; formatarea ei in
+     * ora locala ar produce, in Tenerife, o eticheta cu o zi mai devreme.
+     */
+    private val WEEK_STAMP = DateTimeFormatter
+        .ofPattern("yyyy-MM-dd")
+        .withZone(ZoneOffset.UTC)
 
     /** Rezultatul unui export. */
     data class ExportResult(
@@ -92,6 +104,51 @@ object CsvExporter {
         DriverStatus.AVAILABILITY -> "Disponibil"
         DriverStatus.REST -> "Repaus"
     }
+
+    /**
+     * Exporta jurnalul de evenimente, cate un fisier pe saptamana calendaristica.
+     *
+     * Aceasta este copia de siguranta reala a aplicatiei. Spre deosebire de
+     * exportul de activitati, continutul ei poate fi reimportat — vezi [JournalCsv].
+     *
+     * ## De ce pe saptamani, si de ce cu nume determinist
+     *
+     * Saptamana calendaristica este unitatea de rationament a regulamentului, deci
+     * un fisier corespunde exact unui interval in care contoarele au sens. Iar
+     * numele fiind derivat din data de luni, acelasi interval produce intotdeauna
+     * acelasi nume: un export repetat **suprascrie** fisierul, in loc sa adauge
+     * inca unul cu continut suprapus. Exporturile cu marcaj de timp produceau
+     * fisiere din care nu se mai putea spune care pe ce perioada se intinde.
+     *
+     * Saptamanile incheiate sunt finale si se rescriu identic. Numai cea curenta
+     * isi mai schimba continutul.
+     *
+     * Se numeste dupa data de luni, nu dupa numarul ISO al saptamanii, pentru ca
+     * numerotarea ISO are cazuri in care saptamana 1 a unui an incepe in decembrie
+     * anul precedent — o sursa de confuzie inutila intr-un nume de fisier.
+     */
+    suspend fun exportJournal(context: Context): List<ExportResult> {
+        val dao = AppDatabase.get(context).eventDao()
+        val earliest = dao.earliestOccurredAt() ?: return emptyList()
+
+        val results = mutableListOf<ExportResult>()
+        var week = CalendarWeek.containing(Instant.ofEpochMilli(earliest))
+        val now = Instant.now()
+
+        while (week.start.isBefore(now)) {
+            val events = dao.between(week.start.toEpochMilli(), week.end.toEpochMilli())
+            if (events.isNotEmpty()) {
+                val sb = StringBuilder(BOM).append(JournalCsv.HEADER).append("\n")
+                events.forEach { sb.append(JournalCsv.row(it)).append("\n") }
+                results += write(context, "TahoApp-${weekLabel(week)}-jurnal.csv", sb.toString())
+            }
+            week = week.next()
+        }
+        return results
+    }
+
+    /** Eticheta unei saptamani: data zilei de luni, in UTC. */
+    private fun weekLabel(week: CalendarWeek): String = WEEK_STAMP.format(week.start)
 
     suspend fun exportPoints(context: Context): ExportResult {
         val points = AppDatabase.get(context).locationPointDao().getAll()

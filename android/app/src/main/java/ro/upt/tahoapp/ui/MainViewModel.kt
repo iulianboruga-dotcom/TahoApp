@@ -246,6 +246,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun exportPoints() = export { CsvExporter.exportPoints(context) }
 
+    /**
+     * Exporta jurnalul de evenimente, cate un fisier pe saptamana.
+     *
+     * Aceasta este copia de siguranta: singurul export care poate fi reimportat.
+     */
+    fun exportJournal() {
+        viewModelScope.launch {
+            val results = CsvExporter.exportJournal(context)
+            refreshExports()
+            _message.value = when {
+                results.isEmpty() -> "Jurnalul este gol — nimic de salvat."
+                results.size == 1 -> "Salvat: ${results.first().fileName}"
+                else -> "Salvate ${results.size} saptamani in Descarcari."
+            }
+        }
+    }
+
     private fun export(block: suspend () -> CsvExporter.ExportResult) {
         viewModelScope.launch {
             val result = block()

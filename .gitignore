@@ -24,3 +24,6 @@ out/
 
 # Documente de practică: date personale, semnături, documentele altor studenți.
 facultate/
+
+# Fișier de lucru pentru continuarea conversațiilor. Nu face parte din proiect.
+HANDOFF.md

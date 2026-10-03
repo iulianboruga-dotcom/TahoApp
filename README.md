@@ -19,23 +19,26 @@ Cerințe: Android 8.0 (API 26) sau mai nou.
 
 ## Ce face
 
-- detectează automat perioadele de conducere și de repaus, din GPS și din recunoașterea activității;
+- detectează automat perioadele de conducere și de repaus, din viteza măsurată prin GPS;
 - calculează timpul de condus continuu, zilnic, săptămânal și bisăptămânal, conform regulamentului;
+- urmărește repausurile zilnice și săptămânale, inclusiv compensarea repausului săptămânal redus;
 - avertizează înaintea limitelor, nu după depășirea lor;
 - funcționează complet fără conexiune la internet;
 - exportă istoricul în format CSV, direct în folderul Descărcări.
 
 Componentele de server și interfața web sunt proiectate și documentate; implementarea lor urmează.
+Lista completă a ce urmează se află în [TODO.md](TODO.md).
 
 ---
 
 ## Structura repository-ului
 
 ```
-docs/       documentația de proiectare — analiza regulamentului, cerințe, arhitectură
-android/    aplicația mobilă (Kotlin, Jetpack Compose, Room)
-backend/    API REST (ASP.NET Core pe Azure)   — de implementat
-web/        interfața dispecerului (React)     — de implementat
+docs/             documentația de proiectare — analiza regulamentului, cerințe, arhitectură
+android/          aplicația mobilă (Kotlin, Jetpack Compose, Room)
+position_files/   date de teren exportate din aplicație, folosite la validare
+backend/          API REST (ASP.NET Core pe Azure)   — de implementat
+web/              interfața dispecerului (React)     — de implementat
 ```
 
 ---
@@ -53,6 +56,7 @@ web/        interfața dispecerului (React)     — de implementat
 | [07 — Specificația API](docs/07-Specificatia-API.md) | Endpoint-uri, autentificare, sincronizare idempotentă |
 | [08 — Verificarea trasabilității](docs/08-Verificarea-trasabilitatii.md) | Fiecare cerință raportată la arhitectură |
 | [09 — Motorul de reguli](docs/09-Motorul-de-reguli.md) | Implementarea și verificarea `RuleEngine561` |
+| [10 — Parametrii sistemului](docs/10-Parametrii-sistemului.md) | Praguri, intervale, schema bazei de date, formatele CSV |
 
 ---
 
@@ -64,19 +68,37 @@ web/        interfața dispecerului (React)     — de implementat
 
 **Datele formează un jurnal în care se poate doar adăuga.** Aplicația nu poate modifica și nu poate șterge nimic; corecțiile se fac de către dispecer, din interfața web, și rămân alături de datele originale. Un aparat de evidență a timpului de muncă pe care cel evaluat îl poate rescrie nu are nicio valoare.
 
+**Perioadele nu se stochează, se calculează.** Ele sunt o proiecție a jurnalului de evenimente, refăcută la fiecare citire. Nu există stare duplicată care să se desincronizeze.
+
 ---
 
 ## Testare
 
-Motorul de reguli nu depinde de Android, deci se testează fără emulator:
+Stratul `domain/` nu importă nicio clasă Android, deci se testează fără emulator:
 
 ```
 cd android && ./gradlew test
 ```
 
-67 de teste unitare acoperă articolele 6, 7 și 8 din regulament, inclusiv cazurile care produc erori tăcute: pauza fracționată în ordinea greșită, săptămâna calendaristică față de fereastra glisantă, ziua de conducere care traversează miezul nopții.
+**104 de teste unitare** în 12 clase acoperă articolele 6, 7 și 8 din regulament, inclusiv cazurile care produc erori tăcute: pauza fracționată în ordinea greșită, săptămâna calendaristică față de fereastra glisantă, ziua de conducere care traversează miezul nopții, identitatea stabilă a unei încălcări evaluate la momente diferite.
 
 Testele rulează automat la fiecare modificare, prin fluxul de compilare de pe GitHub.
+
+---
+
+## Validarea pe date reale
+
+Aplicația a fost verificată pe două campanii de înregistrare, cu un vehicul real.
+
+| | 01–10.09 (înainte de corecții) | 14–30.09 (după) |
+|---|---|---|
+| Poziții înregistrate | 71.059 | 66.635 |
+| Perioade „Condus" fără deplasare (<0,5 km) | 17 din 98 — **3h37** | 12 din 185 — **0h17** |
+| Poziții pe zi | 7.105 | 3.173 |
+
+Prima campanie a scos la iveală trei defecte de fond: o perioadă de condus care nu se închidea niciodată pentru că zgomotul GPS din staționare (3,5% dintre poziții raportează peste 5 km/h) anula fereastra de oprire; încălcări care își schimbau momentul la fiecare recalculare; și notificări repetate la nesfârșit după depășirea unei limite.
+
+Corecțiile au redus timpul fals de condus cu 93%, iar intervalul adaptiv de eșantionare a înjumătățit consumul. Detaliile, în [docs/10](docs/10-Parametrii-sistemului.md).
 
 ---
 

@@ -32,6 +32,24 @@ interface EventDao {
     @Query("SELECT * FROM events WHERE type = 'STATUS_CHANGED' ORDER BY occurredAtUtc DESC LIMIT 1")
     suspend fun lastStatusEvent(): EventEntity?
 
+    /**
+     * Jurnalul integral, pentru export si copie de siguranta.
+     *
+     * [since] returneaza doar fereastra de care are nevoie motorul de reguli —
+     * potrivit pentru calcul, gresit pentru salvare. O copie de siguranta care
+     * pastreaza numai ultimele trei saptamani nu este o copie de siguranta.
+     */
+    @Query("SELECT * FROM events ORDER BY occurredAtUtc ASC")
+    suspend fun getAll(): List<EventEntity>
+
+    /** Evenimentele dintr-un interval semideschis, pentru exportul pe saptamani. */
+    @Query("SELECT * FROM events WHERE occurredAtUtc >= :fromUtc AND occurredAtUtc < :toUtc ORDER BY occurredAtUtc ASC")
+    suspend fun between(fromUtc: Long, toUtc: Long): List<EventEntity>
+
+    /** Momentul celui mai vechi eveniment, pentru a sti de unde incepe exportul. */
+    @Query("SELECT MIN(occurredAtUtc) FROM events")
+    suspend fun earliestOccurredAt(): Long?
+
     @Query("SELECT * FROM events WHERE synced = 0 ORDER BY occurredAtUtc ASC LIMIT :limit")
     suspend fun unsynced(limit: Int): List<EventEntity>
 

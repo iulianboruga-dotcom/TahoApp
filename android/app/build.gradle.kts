@@ -5,6 +5,15 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
+/**
+ * Numarul versiunii creste la fiecare compilare de pe GitHub.
+ *
+ * Android refuza sa instaleze peste o aplicatie existenta un APK cu versionCode
+ * mai mic. Compilarile locale raman la 1, deci dupa ce ai instalat o versiune
+ * de pe GitHub va trebui sa dezinstalezi inainte de a instala una locala.
+ */
+val buildNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+
 android {
     namespace = "ro.upt.tahoapp"
     compileSdk = 34
@@ -13,13 +22,41 @@ android {
         applicationId = "ro.upt.tahoapp"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1-prototip"
+        versionCode = buildNumber
+        versionName = "0.2.$buildNumber"
+    }
+
+    /**
+     * Semnare cu o cheie fixa, pastrata in repository.
+     *
+     * Fara ea, Gradle genereaza automat o cheie de depanare noua la fiecare
+     * compilare. Cum fiecare rulare GitHub porneste pe o masina curata, cheia
+     * era alta de fiecare data, iar Android refuza sa actualizeze o aplicatie
+     * semnata cu alta cheie — de aici obligatia de a dezinstala, si pierderea
+     * datelor odata cu ea.
+     *
+     * Cheia NU este secreta si nu trebuie sa fie. Aplicatia nu se publica in
+     * Play Store. Consecinta acceptata: oricine are acces la repository poate
+     * compila un APK pe care Android il considera aceeasi aplicatie. Daca
+     * proiectul ajunge vreodata sa fie distribuit public, cheia trebuie
+     * inlocuita cu una pastrata ca secret GitHub.
+     */
+    signingConfigs {
+        create("comun") {
+            storeFile = file("../keystore/tahoapp.jks")
+            storePassword = "tahoapp"
+            keyAlias = "tahoapp"
+            keyPassword = "tahoapp"
+        }
     }
 
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("comun")
+        }
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("comun")
         }
     }
 
@@ -35,6 +72,17 @@ android {
     buildFeatures {
         compose = true
     }
+}
+
+/**
+ * Room scrie aici schema fiecarei versiuni, in format JSON.
+ *
+ * Fisierele se pastreaza in repository. Fara ele nu se poate verifica daca o
+ * migrare produce exact schema pe care o asteapta codul — verificarea se face
+ * comparand JSON-ul versiunii vechi cu cel al versiunii noi.
+ */
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 dependencies {

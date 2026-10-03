@@ -148,7 +148,8 @@ fun MainScreen(
                         }
                     },
                     onExportActivities = { viewModel.exportActivities() },
-                    onExportPoints = { viewModel.exportPoints() }
+                    onExportPoints = { viewModel.exportPoints() },
+                    onExportJournal = { viewModel.exportJournal() }
                 )
             }
 
@@ -455,9 +456,10 @@ private fun Controls(
     isRunning: Boolean,
     onToggle: () -> Unit,
     onExportActivities: () -> Unit,
-    onExportPoints: () -> Unit
+    onExportPoints: () -> Unit,
+    onExportJournal: () -> Unit
 ) {
-    Column {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = onToggle, modifier = Modifier.weight(1f)) {
                 Text(if (isRunning) "Opreste" else "Porneste")
@@ -468,6 +470,11 @@ private fun Controls(
         }
         OutlinedButton(onClick = onExportPoints, modifier = Modifier.fillMaxWidth()) {
             Text("CSV pozitii GPS")
+        }
+        // Butonul accentuat: este singurul export care poate fi reimportat,
+        // deci singurul care functioneaza ca o copie de siguranta reala.
+        Button(onClick = onExportJournal, modifier = Modifier.fillMaxWidth()) {
+            Text("Copie de siguranta (jurnal)")
         }
     }
 }
