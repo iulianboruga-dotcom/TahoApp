@@ -24,6 +24,16 @@ interface LocationPointDao {
     @Query("SELECT * FROM location_points ORDER BY timeUtc ASC")
     suspend fun getAll(): List<LocationPoint>
 
+    /** Pozitiile dintr-un interval semideschis, pentru exportul pe zile. */
+    @Query("SELECT * FROM location_points WHERE timeUtc >= :fromUtc AND timeUtc < :toUtc ORDER BY timeUtc ASC")
+    suspend fun between(fromUtc: Long, toUtc: Long): List<LocationPoint>
+
+    @Query("SELECT MIN(timeUtc) FROM location_points")
+    suspend fun earliestTime(): Long?
+
+    @Query("SELECT MAX(timeUtc) FROM location_points")
+    suspend fun latestTime(): Long?
+
     /**
      * Statisticile pozitiilor dintr-un interval.
      *

@@ -87,6 +87,7 @@ fun MainScreen(
     val activities by viewModel.activities.collectAsState()
     val isRunning by viewModel.isRunning.collectAsState()
     val exportFiles by viewModel.exportFiles.collectAsState()
+    val exporting by viewModel.exporting.collectAsState()
     val eventCount by viewModel.eventCount.collectAsState()
     val pointCount by viewModel.pointCount.collectAsState()
     val message by viewModel.message.collectAsState()
@@ -147,9 +148,8 @@ fun MainScreen(
                             viewModel.requestStart()
                         }
                     },
-                    onExportActivities = { viewModel.exportActivities() },
-                    onExportPoints = { viewModel.exportPoints() },
-                    onExportJournal = { viewModel.exportJournal() }
+                    exporting = exporting,
+                    onExport = { viewModel.exportAll() }
                 )
             }
 
@@ -455,26 +455,17 @@ private fun ViolationsCard(state: ComplianceState) {
 private fun Controls(
     isRunning: Boolean,
     onToggle: () -> Unit,
-    onExportActivities: () -> Unit,
-    onExportPoints: () -> Unit,
-    onExportJournal: () -> Unit
+    exporting: Boolean,
+    onExport: () -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = onToggle, modifier = Modifier.weight(1f)) {
-                Text(if (isRunning) "Opreste" else "Porneste")
-            }
-            OutlinedButton(onClick = onExportActivities, modifier = Modifier.weight(1f)) {
-                Text("CSV activitati")
-            }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = onToggle, modifier = Modifier.weight(1f)) {
+            Text(if (isRunning) "Opreste" else "Porneste")
         }
-        OutlinedButton(onClick = onExportPoints, modifier = Modifier.fillMaxWidth()) {
-            Text("CSV pozitii GPS")
-        }
-        // Butonul accentuat: este singurul export care poate fi reimportat,
-        // deci singurul care functioneaza ca o copie de siguranta reala.
-        Button(onClick = onExportJournal, modifier = Modifier.fillMaxWidth()) {
-            Text("Copie de siguranta (jurnal)")
+        // Un singur export: jurnalul (copia de siguranta) si activitatile pe
+        // saptamani, pozitiile pe zile.
+        Button(onClick = onExport, enabled = !exporting, modifier = Modifier.weight(1f)) {
+            Text(if (exporting) "Se salveaza..." else "Exporta CSV")
         }
     }
 }
@@ -515,10 +506,10 @@ private fun ExportSection(files: List<File>, viewModel: MainViewModel) {
     Column(Modifier.padding(top = 20.dp)) {
         Text("Fisiere generate", style = MaterialTheme.typography.titleMedium)
         Text(
-            "Salvate si in folderul Descarcari",
+            "Salvate si in Descarcari/TahoApp. Cele mai recente ${minOf(files.size, MAX_LISTED_FILES)} din ${files.size}.",
             style = MaterialTheme.typography.bodySmall
         )
-        files.forEach { file ->
+        files.take(MAX_LISTED_FILES).forEach { file ->
             Row(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -534,3 +525,6 @@ private fun ExportSection(files: List<File>, viewModel: MainViewModel) {
         }
     }
 }
+
+/** Cate fisiere se afiseaza; restul raman in Descarcari/TahoApp. */
+private const val MAX_LISTED_FILES = 12

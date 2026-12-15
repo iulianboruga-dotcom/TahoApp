@@ -140,41 +140,65 @@ Nu conțin date de evidență. Doar: dacă întrebarea despre orele anterioare a
 
 ## 6. Fișierele exportate
 
-Format **CSV**, separator **punct și virgulă**, codificare **UTF-8 cu marcaj BOM**, numere cu **virgulă zecimală** — convenția europeană, citită corect de Excel în setare românească.
+Un singur buton, **Exportă CSV**, produce toate fișierele. Nu există export automat.
 
-Salvate simultan în folderul public **Descărcări** (prin MediaStore, fără permisiune pe Android 10+) și în folderul aplicației.
+Format **CSV internațional**: separator **virgulă**, zecimale cu **punct**, codificare **UTF-8 cu marcaj BOM**. Se deschide corect în Excel cu setări englezești, în Google Sheets și în orice program de analiză. Până la versiunea 0.3 fișierele foloseau convenția românească (punct și virgulă, virgulă zecimală); importul acceptă în continuare ambele formate.
 
-### `TahoApp-activitati-AAAALLZZ-HHMMSS.csv`
+**Momentele de timp** se scriu ca oră locală cu fusul explicit, `2026-09-22T12:00:06+01:00`. Ora locală fără fus a produs confuzii la compararea cu tahograful, care lucrează în UTC. Excepție: jurnalul păstrează milisecunde UTC, fiind citit de aplicație, nu de oameni.
+
+Salvate în folderul public **Descărcări/TahoApp** (prin MediaStore, fără permisiune pe Android 10+) și în folderul aplicației. Un export repetat **înlocuiește** fișierul cu același nume, nu creează `nume (1).csv`.
+
+| Fișier | Un fișier pe | Conținut |
+|---|---|---|
+| `TahoApp-jurnal-sapt-AAAA-LL-ZZ.csv` | săptămână calendaristică (UTC) | jurnalul brut — copia de siguranță, reimportabilă |
+| `TahoApp-activitati-sapt-AAAA-LL-ZZ.csv` | săptămână calendaristică (UTC) | perioadele de activitate |
+| `TahoApp-pozitii-zi-AAAA-LL-ZZ.csv` | zi locală | pozițiile brute |
+
+Data din numele săptămânal este ziua de **luni**, nu numărul ISO al săptămânii. O perioadă de activitate apare în săptămâna în care a început. Pozițiile sunt pe zile pentru că, la o poziție pe secundă, o săptămână ar avea ~600.000 de rânduri. Zilele de poziții mai vechi decât ieri, deja exportate, nu se rescriu — conținutul lor nu se mai schimbă.
+
+### Activități
 
 | Coloană | Conținut | Exemplu |
 |---|---|---|
-| `nr` | Număr de ordine | `199` |
+| `nr` | Număr de ordine în fișier | `12` |
 | `stare` | `Condus`, `Repaus`, `Alta munca`, `Disponibil` | `Condus` |
-| `inceput` | Data și ora, **ora locală** | `2026-09-10 14:52:46` |
-| `sfarsit` | Idem, sau `in curs` | `2026-09-10 15:16:08` |
-| `durata` | `HH:MM:SS` | `00:23:22` |
-| `durata_minute` | Întreg | `23` |
-| `distanta_km` | Două zecimale | `22,12` |
-| `viteza_max_kmh` | O zecimală | `96,0` |
+| `inceput` | Moment, oră locală cu fus | `2026-09-22T12:00:06+01:00` |
+| `sfarsit` | Idem, sau `in curs` | `2026-09-22T16:47:39+01:00` |
+| `durata` | `HH:MM:SS` | `04:47:33` |
+| `durata_minute` | Întreg | `287` |
+| `distanta_km` | Două zecimale | `17.41` |
+| `viteza_max_kmh` | O zecimală | `96.0` |
 | `puncte` | Poziții care au contribuit | `137` |
 
-Distanța și viteza maximă se obțin interogând pozițiile care cad în intervalul perioadei, nu se acumulează în memorie.
+Distanța și viteza maximă se obțin interogând pozițiile care cad în intervalul perioadei. Distanța este suma coloanei `pas_m` și include zgomotul GPS — vezi mai jos.
 
-### `TahoApp-pozitii-AAAALLZZ-HHMMSS.csv`
+### Poziții
 
 | Coloană | Conținut | Exemplu |
 |---|---|---|
-| `id` | Număr de ordine | `71058` |
-| `timp` | Data și ora, ora locală | `2026-09-10 18:33:15` |
-| `latitudine` | Șase zecimale | `28,390943` |
-| `longitudine` | Șase zecimale | `-16,505388` |
-| `viteza_kmh` | O zecimală | `0,3` |
-| `pas_m` | Distanța față de poziția anterioară | `0,3` |
-| `precizie_m` | Raza de eroare raportată | `10,1` |
-| `altitudine_m` | Metri | `515,0` |
+| `id` | Număr de ordine în baza de date | `71058` |
+| `timp` | Moment, oră locală cu fus | `2026-09-10T18:33:15+01:00` |
+| `latitudine` | Șase zecimale | `28.390943` |
+| `longitudine` | Șase zecimale | `-16.505388` |
+| `viteza_kmh` | O zecimală | `0.3` |
+| `pas_m` | Distanța față de poziția salvată anterior | `0.3` |
+| `precizie_m` | Raza de eroare raportată | `10.1` |
+| `altitudine_m` | Metri | `515.0` |
 | `directie` | Grade, `-1` dacă lipsește | `-1` |
 
-> **Atenție la deschiderea în Excel:** dacă un fișier conține și virgulă zecimală, și separator punct-și-virgulă, importul trebuie făcut cu setările regionale românești. Altfel coordonatele se transformă în numere întregi de opt cifre.
+`pas_m` este **brut, nefiltrat**: în staționare, poziția oscilează câțiva metri la fiecare citire, iar acești pași se adună. Un repaus lung poate avea astfel câțiva kilometri de „distanță”. Valoarea este de încredere numai în timpul deplasării.
+
+### Jurnal
+
+| Coloană | Conținut |
+|---|---|
+| `uuid` | Identificatorul evenimentului — face reimportul idempotent |
+| `tip` | Tipul evenimentului, ex. `STATUS_CHANGED` |
+| `petrecut_la` | Momentul faptului, milisecunde UTC |
+| `inregistrat_la` | Momentul înregistrării, milisecunde UTC |
+| `dispozitiv` | Identificatorul telefonului |
+| `corecteaza` | `uuid`-ul evenimentului corectat, dacă e cazul |
+| `continut` | Conținutul JSON, între ghilimele |
 
 ---
 

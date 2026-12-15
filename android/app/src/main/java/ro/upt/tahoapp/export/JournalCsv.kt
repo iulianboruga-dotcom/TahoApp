@@ -25,15 +25,27 @@ import ro.upt.tahoapp.data.local.EventEntity
  * Este acelasi mecanism prevazut in documentul 07 pentru sincronizarea cu
  * serverul, folosit aici local.
  *
+ * ## Separatorul
+ *
+ * Fisierele noi folosesc virgula, ca toate exporturile — vezi [CsvFormat].
+ * Fisierele scrise pana la versiunea 0.3 foloseau punct si virgula. Citirea
+ * recunoaste separatorul dupa antet, deci ambele se pot reimporta.
+ *
+ * Momentele raman in milisecunde UTC: fisierul e o copie de siguranta citita de
+ * aplicatie, nu un raport, iar un numar intreg nu poate fi interpretat gresit.
+ *
  * ## Despre coloana payload
  *
- * Continutul JSON al unui eveniment contine el insusi separatori si ghilimele,
+ * Continutul JSON al unui eveniment contine el insusi virgule si ghilimele,
  * deci se incadreaza intre ghilimele duble, iar ghilimelele dinauntru se
  * dubleaza — conventia CSV obisnuita, pe care Excel o intelege.
  */
 object JournalCsv {
 
-    const val HEADER = "uuid;tip;petrecut_la;inregistrat_la;dispozitiv;corecteaza;continut"
+    const val HEADER = "uuid,tip,petrecut_la,inregistrat_la,dispozitiv,corecteaza,continut"
+
+    /** Antetul formatului vechi, cu punct si virgula. */
+    const val LEGACY_HEADER = "uuid;tip;petrecut_la;inregistrat_la;dispozitiv;corecteaza;continut"
 
     /** Numarul de coloane. Un rand cu alt numar este respins, nu ghicit. */
     private const val COLUMNS = 7
@@ -41,25 +53,31 @@ object JournalCsv {
     // ------------------------------------------------------------------ scriere
 
     fun row(event: EventEntity): String = listOf(
-        event.uuid,
-        event.type,
+        field(event.uuid),
+        field(event.type),
         event.occurredAtUtc.toString(),
         event.recordedAtUtc.toString(),
-        event.deviceId,
-        event.correctsUuid ?: "",
+        field(event.deviceId),
+        field(event.correctsUuid ?: ""),
         quote(event.payloadJson)
-    ).joinToString(";")
+    ).joinToString(CsvFormat.SEP)
 
     // ------------------------------------------------------------------ citire
 
     /**
-     * Recunoaste antetul acestui format.
+     * Recunoaste antetul acestui format, in oricare dintre cele doua variante.
      *
      * Detectarea se face dupa continut, nu dupa numele fisierului: un fisier
      * redenumit de utilizator trebuie sa fie in continuare citit corect.
      */
-    fun isJournalHeader(line: String): Boolean =
-        line.removePrefix("﻿").trim().startsWith("uuid;")
+    fun isJournalHeader(line: String): Boolean {
+        val l = clean(line)
+        return l.startsWith("uuid,") || l.startsWith("uuid;")
+    }
+
+    /** Separatorul folosit de fisier, dedus din antet. */
+    fun separatorOf(header: String): Char =
+        if (clean(header).startsWith("uuid;")) ';' else ','
 
     /**
      * Transforma un rand in eveniment, sau intoarce null daca randul nu e valid.
@@ -71,8 +89,8 @@ object JournalCsv {
      * Campul [EventEntity.synced] ramane fals: faptul ca un eveniment a fost
      * exportat intr-un fisier nu inseamna ca a ajuns pe server.
      */
-    fun parse(line: String): EventEntity? {
-        val fields = split(line)
+    fun parse(line: String, separator: Char = ','): EventEntity? {
+        val fields = split(line, separator)
         if (fields.size != COLUMNS) return null
 
         val uuid = fields[0].trim()
@@ -96,16 +114,22 @@ object JournalCsv {
 
     // ------------------------------------------------------------------ interne
 
+    private fun clean(line: String) = line.removePrefix(CsvFormat.BOM).trim()
+
     private fun quote(value: String): String =
         "\"" + value.replace("\"", "\"\"") + "\""
+
+    /** Un camp simplu se incadreaza in ghilimele numai daca e nevoie. */
+    private fun field(value: String): String =
+        if (value.contains(',') || value.contains(';') || value.contains('"')) quote(value) else value
 
     /**
      * Imparte un rand in campuri, respectand ghilimelele.
      *
-     * Impartirea simpla dupa `;` ar rupe continutul JSON, care contine el insusi
-     * separatori.
+     * Impartirea simpla dupa separator ar rupe continutul JSON, care contine el
+     * insusi separatori.
      */
-    private fun split(line: String): List<String> {
+    private fun split(line: String, separator: Char): List<String> {
         val fields = mutableListOf<String>()
         val current = StringBuilder()
         var inQuotes = false
@@ -119,7 +143,7 @@ object JournalCsv {
                     i++
                 }
                 c == '"' -> inQuotes = !inQuotes
-                c == ';' && !inQuotes -> {
+                c == separator && !inQuotes -> {
                     fields.add(current.toString())
                     current.clear()
                 }

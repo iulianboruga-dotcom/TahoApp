@@ -15,6 +15,8 @@ import ro.upt.tahoapp.export.JournalCsv
  * identic cu originalul. Daca se pierde ceva la drum, copia de siguranta nu
  * este o copie, ci o aproximare — iar restaurarea din ea ar introduce date
  * false intr-un jurnal care pretinde ca nu se modifica niciodata.
+ *
+ * A doua proprietate: fisierele vechi, cu punct si virgula, raman citibile.
  */
 class JournalCsvTest {
 
@@ -48,8 +50,8 @@ class JournalCsvTest {
     }
 
     @Test
-    fun `payload-ul cu punct si virgula nu rupe coloanele`() {
-        val original = event(payload = """{"a":1;"b":2,"c":"x;y"}""")
+    fun `payload-ul cu virgule si punct si virgula nu rupe coloanele`() {
+        val original = event(payload = """{"a":1;"b":2,"c":"x;y,z"}""")
         val citit = JournalCsv.parse(JournalCsv.row(original))
 
         assertNotNull(citit)
@@ -63,6 +65,14 @@ class JournalCsvTest {
 
         assertNotNull(citit)
         assertEquals(original.payloadJson, citit!!.payloadJson)
+    }
+
+    @Test
+    fun `un dispozitiv cu virgula in nume nu rupe coloanele`() {
+        val original = event().copy(deviceId = "Samsung, A52")
+        val citit = JournalCsv.parse(JournalCsv.row(original))
+
+        assertEquals("Samsung, A52", citit?.deviceId)
     }
 
     @Test
@@ -102,29 +112,55 @@ class JournalCsvTest {
     fun `antetul propriu este recunoscut`() {
         assertTrue(JournalCsv.isJournalHeader(JournalCsv.HEADER))
         assertTrue(JournalCsv.isJournalHeader("﻿" + JournalCsv.HEADER))
+        assertEquals(',', JournalCsv.separatorOf("﻿" + JournalCsv.HEADER))
     }
 
     @Test
-    fun `antetul formatului vechi de activitati nu este confundat`() {
+    fun `antetul vechi cu punct si virgula este recunoscut`() {
+        assertTrue(JournalCsv.isJournalHeader("﻿" + JournalCsv.LEGACY_HEADER))
+        assertEquals(';', JournalCsv.separatorOf("﻿" + JournalCsv.LEGACY_HEADER))
+    }
+
+    @Test
+    fun `un rand din formatul vechi se citeste corect`() {
+        val vechi = "uuid-1;STATUS_CHANGED;1759000000000;1759000000123;telefon;;\"{\"\"status\"\":\"\"REST\"\"}\""
+        val citit = JournalCsv.parse(vechi, ';')
+
+        assertNotNull(citit)
+        assertEquals("uuid-1", citit!!.uuid)
+        assertEquals(1_759_000_000_000L, citit.occurredAtUtc)
+        assertEquals("""{"status":"REST"}""", citit.payloadJson)
+    }
+
+    @Test
+    fun `antetele de activitati, vechi si noi, nu sunt confundate`() {
         val vechi = "nr;stare;inceput;sfarsit;durata;durata_minute;distanta_km;viteza_max_kmh;puncte"
+        val nou = "nr,stare,inceput,sfarsit,durata,durata_minute,distanta_km,viteza_max_kmh,puncte"
         assertTrue(!JournalCsv.isJournalHeader(vechi))
         assertTrue(!JournalCsv.isJournalHeader("﻿$vechi"))
+        assertTrue(!JournalCsv.isJournalHeader(nou))
     }
 
     @Test
     fun `un rand cu numar gresit de coloane se respinge`() {
-        assertNull(JournalCsv.parse("doar;trei;campuri"))
+        assertNull(JournalCsv.parse("doar,trei,campuri"))
     }
 
     @Test
     fun `un rand cu moment nenumeric se respinge`() {
-        val stricat = "uuid-1;STATUS_CHANGED;nu-e-numar;123;telefon;;\"{}\""
+        val stricat = "uuid-1,STATUS_CHANGED,nu-e-numar,123,telefon,,\"{}\""
         assertNull(JournalCsv.parse(stricat))
     }
 
     @Test
     fun `un rand fara identificator se respinge`() {
-        val fara = ";STATUS_CHANGED;100;200;telefon;;\"{}\""
+        val fara = ",STATUS_CHANGED,100,200,telefon,,\"{}\""
         assertNull(JournalCsv.parse(fara))
+    }
+
+    @Test
+    fun `un rand vechi citit cu separatorul nou se respinge, nu se ghiceste`() {
+        val vechi = "uuid-1;STATUS_CHANGED;100;200;telefon;;\"{}\""
+        assertNull(JournalCsv.parse(vechi, ','))
     }
 }

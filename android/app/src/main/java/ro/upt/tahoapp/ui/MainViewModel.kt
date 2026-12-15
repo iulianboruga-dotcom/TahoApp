@@ -242,35 +242,33 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _exportFiles.value = CsvExporter.existingFiles(context)
     }
 
-    fun exportActivities() = export { CsvExporter.exportActivities(context, activities.value) }
-
-    fun exportPoints() = export { CsvExporter.exportPoints(context) }
+    /** Exportul ruleaza; butonul se dezactiveaza ca sa nu porneasca doua deodata. */
+    private val _exporting = MutableStateFlow(false)
+    val exporting: StateFlow<Boolean> = _exporting
 
     /**
-     * Exporta jurnalul de evenimente, cate un fisier pe saptamana.
+     * Exporta tot: jurnalul si activitatile pe saptamani, pozitiile pe zile.
      *
-     * Aceasta este copia de siguranta: singurul export care poate fi reimportat.
+     * Jurnalul este copia de siguranta — singurul fisier care poate fi reimportat.
      */
-    fun exportJournal() {
+    fun exportAll() {
+        if (_exporting.value) return
+        _exporting.value = true
         viewModelScope.launch {
-            val results = CsvExporter.exportJournal(context)
-            refreshExports()
-            _message.value = when {
-                results.isEmpty() -> "Jurnalul este gol — nimic de salvat."
-                results.size == 1 -> "Salvat: ${results.first().fileName}"
-                else -> "Salvate ${results.size} saptamani in Descarcari."
-            }
-        }
-    }
-
-    private fun export(block: suspend () -> CsvExporter.ExportResult) {
-        viewModelScope.launch {
-            val result = block()
-            refreshExports()
-            _message.value = if (result.savedToDownloads) {
-                "Salvat in Descarcari: ${result.fileName}"
-            } else {
-                "Generat: ${result.fileName}"
+            try {
+                val summary = CsvExporter.exportAll(context)
+                refreshExports()
+                val n = summary.written.size
+                val skipped = if (summary.skippedDays > 0) ", ${summary.skippedDays} zile neschimbate" else ""
+                _message.value = when {
+                    n == 0 && summary.skippedDays == 0 -> "Nu exista inca date de salvat."
+                    summary.allInDownloads -> "Salvate $n fisiere in Descarcari/TahoApp$skipped."
+                    else -> "Generate $n fisiere$skipped. Unele nu au putut fi copiate in Descarcari."
+                }
+            } catch (e: Exception) {
+                _message.value = "Exportul a esuat: ${e.message}"
+            } finally {
+                _exporting.value = false
             }
         }
     }
