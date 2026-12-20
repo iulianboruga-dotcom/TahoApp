@@ -163,4 +163,31 @@ class JournalCsvTest {
         val vechi = "uuid-1;STATUS_CHANGED;100;200;telefon;;\"{}\""
         assertNull(JournalCsv.parse(vechi, ','))
     }
+
+    @Test
+    fun `un fisier intreg se citeste, cu randurile stricate numarate`() {
+        val e1 = event(uuid = "a")
+        val e2 = event(uuid = "b")
+        val lines = listOf("\uFEFF" + JournalCsv.HEADER, JournalCsv.row(e1), "stricat", "", JournalCsv.row(e2))
+        val content = JournalCsv.parseFile(lines)
+
+        assertNotNull(content)
+        assertEquals(listOf("a", "b"), content!!.events.map { it.uuid })
+        assertEquals(1, content.invalidRows)
+    }
+
+    @Test
+    fun `un fisier vechi cu punct si virgula se citeste`() {
+        val lines = listOf(
+            JournalCsv.LEGACY_HEADER,
+            "uuid-1;STATUS_CHANGED;100;200;telefon;;\"{}\""
+        )
+        assertEquals(1, JournalCsv.parseFile(lines)?.events?.size)
+    }
+
+    @Test
+    fun `un fisier de activitati nu este luat drept jurnal`() {
+        val lines = listOf("nr,stare,inceput,sfarsit,durata,durata_minute,distanta_km,viteza_max_kmh,puncte", "1,Condus,...")
+        assertNull(JournalCsv.parseFile(lines))
+    }
 }

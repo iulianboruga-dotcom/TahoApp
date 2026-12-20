@@ -61,26 +61,28 @@ Viteza se preia din `Location.speed`, măsurată de receptor prin **deplasare Do
 
 ## 2. Detectarea stării
 
-Automatul `SegmentTracker` raportează două stări: `DRIVING` și `REST`. Celelalte două stări ale tahografului, `WORK` și `AVAILABILITY`, se consemnează manual de către șofer — senzorii nu le pot deosebi.
+De la versiunea 0.3, condusul se decide **minut cu minut**, ca la tahograf — clasa `MinuteTracker`. Automatul anterior, `SegmentTracker`, cu ferestre de confirmare (60 s pornire, 5 min oprire), rămâne în cod doar pentru comparații.
+
+Detectarea raportează două stări, `DRIVING` și `REST`. `WORK` și `AVAILABILITY` se consemnează manual — senzorii nu le pot deosebi.
 
 | Parametru | Valoare | Rol |
 |---|---|---|
-| Prag de mișcare | **5 km/h** | Sub această valoare vehiculul se consideră oprit |
-| Confirmare pornire | **60 s** | Mișcare susținută necesară pentru a intra în `DRIVING` |
-| Confirmare oprire | **5 min** | Staționare susținută necesară pentru a intra în `REST` |
-| Confirmare reluare | **60 s** | Mișcare susținută necesară pentru a **anula** o oprire în curs |
+| Prag de viteză | **3 km/h** | o poziție peste prag arată mișcare |
+| Deplasare minimă | **40 m** | împreună cu o poziție peste prag, minutul e „în mișcare” |
+| Deplasare puternică | **80 m** | singură, chiar fără viteză raportată, minutul e „în mișcare” |
+| Precizie maximă luată în calcul | **25 m** | pozițiile mai imprecise nu participă |
+| Fereastra vecinilor | **3 min** | cât de departe se caută poziția dinaintea și de după minut |
+| Așteptare după minut | **15 s** | până se decide minutul |
 
-**Motivul pragului de 5 km/h:** un telefon nemișcat raportează viteze reziduale de 1–3 km/h din zgomotul semnalului. Pragul zero ar produce mișcare permanentă.
+**Regula.** Deplasarea unui minut se măsoară între ultima poziție dinaintea lui și prima de după el. Minutul e în mișcare dacă are o poziție peste prag *și* o deplasare de cel puțin 40 m, sau o deplasare de peste 80 m oricum. Un minut **fără nicio poziție**, între două minute în mișcare, e considerat în mișcare: semnalul s-a pierdut, vehiculul nu s-a oprit.
 
-**Motivul celor 60 de secunde:** elimină manevrele de parcare și pornirile scurte.
+**Deplasarea elimină zgomotul.** Un telefon pe noptieră raportează din când în când viteze false, dar nu se mută zeci de metri. Pe reluarea datelor din septembrie, condusul fals de noapte a scăzut de la 25 de minute la zero.
 
-**Motivul celor 5 minute:** evită fragmentarea perioadei la semafoare și în trafic congestionat.
+**Opririle scurte nu mai sunt condus.** Cu fereastra de 5 minute, orice oprire mai scurtă rămânea „condus”; tahograful o trece imediat pe altă activitate. Acum primul minut oprit închide condusul.
 
-**Momentul consemnat al tranziției** este cel în care a *început* condiția, nu cel în care s-a confirmat. Altfel fiecare perioadă ar pierde durata ferestrei de confirmare.
+**Întârziere.** Un minut se decide la 15 s după ce s-a încheiat, la următorul tact (30 s). Starea afișată rămâne în urmă cu un minut–două.
 
-**Motivul confirmării la reluare** — cel mai important dintre toate. Pe datele măsurate, 3,5% dintre pozițiile înregistrate în staționare depășesc pragul de 5 km/h, adică un vârf fals la fiecare 5–6 minute, comparabil cu fereastra de oprire însăși. Dacă un singur eșantion ar anula fereastra, aceasta nu ar apuca niciodată să se închidă, iar perioada de conducere ar rămâne deschisă la nesfârșit. Două treimi dintre vârfuri sunt puncte izolate, deci cerința de persistență le elimină fără să piardă vreo deplasare reală. Analiza în §7.
-
-**Evaluarea nu depinde de sosirea pozițiilor.** Un tact la 30 de secunde verifică dacă ferestrele deschise au expirat, chiar dacă semnalul s-a pierdut. Nu inventează date: dacă vehiculul se mișca în momentul pierderii semnalului, perioada rămâne deschisă, pentru că nu există temei să se presupună altceva.
+**Validare.** `tools/replay` reia detectarea pe pozițiile înregistrate și o compară cu cartela tahografului. Pe 07.09–02.10.2026 (21 de zile, poziții la 10–30 s): erori totale (condus fals + ratat) 974 de minute față de 1.045 cu automatul vechi; condus fals de noapte 0 față de 25. Câștigul e mic pe aceste date, pentru că majoritatea minutelor ratate n-aveau deloc poziții în primele minute ale perioadelor — problemă rezolvată de modul GPS Maxim. Validarea reală va fi pe datele noi, la 1 Hz.
 
 ---
 
@@ -181,6 +183,10 @@ Salvate în folderul public **Descărcări/TahoApp** (prin MediaStore, fără pe
 | `TahoApp-jurnal-sapt-AAAA-LL-ZZ.csv` | săptămână calendaristică (UTC) | jurnalul brut — copia de siguranță, reimportabilă |
 | `TahoApp-activitati-sapt-AAAA-LL-ZZ.csv` | săptămână calendaristică (UTC) | perioadele de activitate |
 | `TahoApp-pozitii-zi-AAAA-LL-ZZ.csv` | zi locală | pozițiile brute |
+| `TahoApp-senzori-zi-AAAA-LL-ZZ.csv` | zi locală | agregatele de senzori, câte un rând pe secundă |
+| `TahoApp-locuri.kml` | — | locurile salvate; se importă în Google My Maps sau Google Earth |
+
+**Importul jurnalului** (F1.4): butonul „Importă jurnal din fișier” acceptă unul sau mai multe fișiere de jurnal, în oricare dintre formate. Fiecare eveniment are un identificator unic, deci reimportul nu dublează nimic. Fișierele de activități și de poziții nu se pot importa.
 
 Data din numele săptămânal este ziua de **luni**, nu numărul ISO al săptămânii. O perioadă de activitate apare în săptămâna în care a început. Pozițiile sunt pe zile pentru că, la o poziție pe secundă, o săptămână ar avea ~600.000 de rânduri. Zilele de poziții mai vechi decât ieri, deja exportate, nu se rescriu — conținutul lor nu se mai schimbă.
 
@@ -217,6 +223,10 @@ Distanța și viteza maximă se obțin interogând pozițiile care cad în inter
 | `baterie_pct` | Nivelul bateriei; `-1` dacă nu se cunoaște | `87` |
 
 `pas_m` este **brut, nefiltrat**: în staționare, poziția oscilează câțiva metri la fiecare citire, iar acești pași se adună. Un repaus lung poate avea astfel câțiva kilometri de „distanță”. Valoarea este de încredere numai în timpul deplasării.
+
+### Senzori
+
+Agregate pe secundă, după docs/11 §2.1: `timp`, `acc_esantioane`, RMS și varianța accelerației pe fiecare axă (`ax_rms` … `az_var`), magnitudinea vectorului de accelerație (`acc_mag_medie`, `acc_mag_min`, `acc_mag_max`), `giro_esantioane`, RMS-ul vitezei unghiulare (`gx_rms`, `gy_rms`, `gz_rms`). Unități SI: m/s² și rad/s. Un senzor oprit lasă câmpurile **goale**, nu zero. Accelerometrul și giroscopul se pornesc separat, din Setări; colectarea merge cât rulează monitorizarea, și în staționare.
 
 ### Jurnal
 

@@ -54,6 +54,10 @@ object CsvFormat {
     const val POINTS_HEADER =
         "id,timp,latitudine,longitudine,viteza_kmh,pas_m,precizie_m,altitudine_m,directie,mod_gps,baterie_pct"
 
+    const val SENSORS_HEADER =
+        "timp,acc_esantioane,ax_rms,ay_rms,az_rms,ax_var,ay_var,az_var,acc_mag_medie,acc_mag_min,acc_mag_max," +
+            "giro_esantioane,gx_rms,gy_rms,gz_rms"
+
     /**
      * `xxx` scrie decalajul intotdeauna ca `+HH:MM`. Varianta `XXX` ar scrie `Z`
      * pentru decalaj zero — iarna, in Tenerife, adica jumatate din an.
@@ -125,6 +129,16 @@ object CsvFormat {
         gpsMode,
         batteryPct.toString()
     ).joinToString(SEP)
+
+    /**
+     * Un rand de agregate de senzori. Valorile lipsa — senzor oprit — raman goale,
+     * nu zero: zero ar fi o masuratoare, golul spune ca nu s-a masurat.
+     */
+    fun sensorRow(timeUtc: Long, accSamples: Int, acc: List<Double?>, gyroSamples: Int, gyro: List<Double?>, zone: ZoneId): String {
+        fun v(x: Double?, d: Int) = x?.let { num(it, d) } ?: ""
+        return (listOf(timestamp(Instant.ofEpochMilli(timeUtc), zone), accSamples.toString()) +
+            acc.map { v(it, 4) } + listOf(gyroSamples.toString()) + gyro.map { v(it, 4) }).joinToString(SEP)
+    }
 
     // ------------------------------------------------------------------ nume
 

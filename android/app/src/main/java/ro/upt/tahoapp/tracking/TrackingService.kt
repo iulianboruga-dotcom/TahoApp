@@ -37,11 +37,12 @@ import ro.upt.tahoapp.MainActivity
 import ro.upt.tahoapp.TahoApplication
 import ro.upt.tahoapp.data.AppDatabase
 import ro.upt.tahoapp.data.LocationPoint
+import ro.upt.tahoapp.data.SensorSecondRow
 import ro.upt.tahoapp.data.local.AppPreferences
 import ro.upt.tahoapp.data.local.DeviceId
 import ro.upt.tahoapp.data.local.EventFactory
 import ro.upt.tahoapp.data.local.RoomEventRepository
-import ro.upt.tahoapp.domain.detection.SegmentTracker
+import ro.upt.tahoapp.domain.detection.MinuteTracker
 import ro.upt.tahoapp.domain.gps.BatteryPolicy
 import ro.upt.tahoapp.domain.gps.GpsMode
 import ro.upt.tahoapp.domain.model.ActivitySource
@@ -86,7 +87,8 @@ class TrackingService : Service() {
     private lateinit var prefs: AppPreferences
     private lateinit var notifications: NotificationScheduler
 
-    private val tracker = SegmentTracker()
+    /** Detectarea minut cu minut — vezi [MinuteTracker]. */
+    private val tracker = MinuteTracker()
     private val engine = RuleEngine561()
     private var carriedOver = CarriedOverHours.NONE
     private var lastLocation: Location? = null
@@ -100,6 +102,7 @@ class TrackingService : Service() {
     private var batteryPct: Int? = null
     private var charging = false
     private var settingsListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
+    private var sensors: SensorCollector? = null
 
     private val batteryReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -155,7 +158,25 @@ class TrackingService : Service() {
         if (started) return START_STICKY
         started = true
 
-        settingsListener = prefs.onGpsSettingsChanged { applyGpsSettings() }
+        settingsListener = prefs.onGpsSettingsChanged {
+            applyGpsSettings()
+            applySensors()
+        }
+        sensors = SensorCollector(this) { second ->
+            scope.launch {
+                db.sensorSecondDao().insert(
+                    SensorSecondRow(
+                        timeUtc = second.timeUtc, accSamples = second.accSamples,
+                        axRms = second.axRms, ayRms = second.ayRms, azRms = second.azRms,
+                        axVar = second.axVar, ayVar = second.ayVar, azVar = second.azVar,
+                        accMagMean = second.accMagMean, accMagMin = second.accMagMin, accMagMax = second.accMagMax,
+                        gyroSamples = second.gyroSamples,
+                        gxRms = second.gxRms, gyRms = second.gyRms, gzRms = second.gzRms
+                    )
+                )
+            }
+        }
+        applySensors()
 
         scope.launch {
             restoreFromJournal()
@@ -183,6 +204,7 @@ class TrackingService : Service() {
 
     override fun onDestroy() {
         client.removeLocationUpdates(callback)
+        sensors?.stop()
         runCatching { unregisterReceiver(batteryReceiver) }
         settingsListener?.let { prefs.removeListener(it) }
         _isRunning.value = false
@@ -319,6 +341,11 @@ class TrackingService : Service() {
         if (interval != appliedIntervalMs) startLocationUpdates(interval)
     }
 
+    /** Porneste sau opreste senzorii, dupa setari. */
+    private fun applySensors() {
+        sensors?.apply(prefs.sensorAccel, prefs.sensorGyro)
+    }
+
     private fun readBattery(intent: Intent) {
         val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
         val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
@@ -351,14 +378,10 @@ class TrackingService : Service() {
                 )
             )
 
-            // Pozitiile imprecise se pastreaza, dar nu influenteaza starea:
-            // o masuratoare in care nu ai incredere e mai rea decat lipsa ei.
-            //
-            // Notificarea si avertizarile nu se mai recalculeaza la fiecare
-            // pozitie — la 1 Hz ar insemna o evaluare completa pe secunda — ci la
-            // fiecare tranzitie si la fiecare tact.
-            if (accuracy <= MAX_DECISION_ACCURACY_METERS) {
-                trackerLock.withLock { tracker.onSample(time, speedKmh) }?.let { applyTransition(it) }
+            // Toate pozitiile ajung la detectare; cele imprecise le filtreaza ea.
+            // Deciziile se iau minut cu minut, la tact, nu la fiecare pozitie.
+            trackerLock.withLock {
+                tracker.onSample(time, location.latitude, location.longitude, speedKmh, accuracy.toDouble())
             }
         }
     }
@@ -366,23 +389,22 @@ class TrackingService : Service() {
     /**
      * Tact independent de sosirea pozitiilor.
      *
-     * Fara el, conditia de oprire se evalueaza doar cand vine un esantion nou.
-     * Cand semnalul se pierde — au fost masurate paisprezece intreruperi, cinci
-     * ore in total — nu se evalueaza nimic, iar perioada ramane deschisa desi
-     * vehiculul stationeaza de mult.
+     * La fiecare tact se decid minutele incheiate, se scrie semnul de viata al
+     * serviciului si se recalculeaza avertizarile. Daca semnalul se pierde,
+     * minutele se decid oricum, dupa fereastra de asteptare a detectarii.
      */
     private suspend fun runTicker() {
         while (scope.isActive) {
             delay(TICK_INTERVAL_MS)
             val now = System.currentTimeMillis()
             prefs.serviceHeartbeat = now
-            trackerLock.withLock { tracker.onTick(now) }?.let { applyTransition(it) }
+            trackerLock.withLock { tracker.onTick(now) }.forEach { applyTransition(it) }
             updateNotification()
             evaluateWarnings()
         }
     }
 
-    private suspend fun applyTransition(transition: SegmentTracker.Transition) {
+    private suspend fun applyTransition(transition: MinuteTracker.Transition) {
         val at = Instant.ofEpochMilli(transition.atMillis)
         events.append(factory.statusChanged(transition.newState, at, ActivitySource.GPS))
         _currentStatus.value = transition.newState
@@ -465,8 +487,6 @@ class TrackingService : Service() {
         /** Peste aceasta eroare, pozitia nu se salveaza deloc. */
         private const val MAX_STORED_ACCURACY_METERS = 50f
 
-        /** Peste aceasta eroare, pozitia se salveaza dar nu influenteaza starea. */
-        private const val MAX_DECISION_ACCURACY_METERS = 25f
 
         private val _isRunning = MutableStateFlow(false)
         val isRunning: StateFlow<Boolean> = _isRunning

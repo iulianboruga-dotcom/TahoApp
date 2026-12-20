@@ -112,6 +112,27 @@ object JournalCsv {
         )
     }
 
+    /** Rezultatul citirii unui fisier intreg. */
+    data class FileContent(val events: List<EventEntity>, val invalidRows: Int)
+
+    /**
+     * Citeste un fisier intreg de jurnal, in oricare dintre formate.
+     *
+     * @return null daca prima linie nu este antetul unui jurnal — de exemplu,
+     *   un fisier de activitati sau de pozitii ales din greseala
+     */
+    fun parseFile(lines: List<String>): FileContent? {
+        val header = lines.firstOrNull() ?: return null
+        if (!isJournalHeader(header)) return null
+        val sep = separatorOf(header)
+
+        var invalid = 0
+        val events = lines.drop(1).filter { it.isNotBlank() }.mapNotNull { line ->
+            parse(line, sep) ?: run { invalid++; null }
+        }
+        return FileContent(events, invalid)
+    }
+
     // ------------------------------------------------------------------ interne
 
     private fun clean(line: String) = line.removePrefix(CsvFormat.BOM).trim()

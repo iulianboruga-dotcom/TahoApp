@@ -33,8 +33,8 @@ import ro.upt.tahoapp.data.local.EventEntity
  * dezvoltare.
  */
 @Database(
-    entities = [LocationPoint::class, EventEntity::class],
-    version = 5,
+    entities = [LocationPoint::class, EventEntity::class, SensorSecondRow::class, Place::class],
+    version = 6,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -43,6 +43,10 @@ abstract class AppDatabase : RoomDatabase() {
 
     /** Jurnalul de evenimente — sursa de adevar, conform deciziei DA-7. */
     abstract fun eventDao(): EventDao
+
+    abstract fun sensorSecondDao(): SensorSecondDao
+
+    abstract fun placeDao(): PlaceDao
 
     companion object {
 
@@ -63,8 +67,34 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Versiunea 6: agregatele de senzori si locurile salvate — doua tabele noi.
+         *
+         * SQL-ul trebuie sa reproduca exact schema pe care Room o genereaza din
+         * [SensorSecondRow] si [Place]: aceleasi tipuri, aceleasi NOT NULL, acelasi
+         * nume de index. Altfel aplicatia se opreste la prima deschidere.
+         */
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `sensor_seconds` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `timeUtc` INTEGER NOT NULL, " +
+                        "`accSamples` INTEGER NOT NULL, `axRms` REAL, `ayRms` REAL, `azRms` REAL, " +
+                        "`axVar` REAL, `ayVar` REAL, `azVar` REAL, `accMagMean` REAL, `accMagMin` REAL, " +
+                        "`accMagMax` REAL, `gyroSamples` INTEGER NOT NULL, `gxRms` REAL, `gyRms` REAL, `gzRms` REAL)"
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_sensor_seconds_timeUtc` ON `sensor_seconds` (`timeUtc`)")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `places` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `kind` TEXT NOT NULL, " +
+                        "`latitude` REAL NOT NULL, `longitude` REAL NOT NULL, `accuracyM` REAL NOT NULL, " +
+                        "`createdUtc` INTEGER NOT NULL)"
+                )
+            }
+        }
+
         /** Migrarile aplicate in ordine, de la versiunea instalata la cea curenta. */
-        private val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_4_5)
+        private val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_4_5, MIGRATION_5_6)
 
         @Volatile
         private var instance: AppDatabase? = null

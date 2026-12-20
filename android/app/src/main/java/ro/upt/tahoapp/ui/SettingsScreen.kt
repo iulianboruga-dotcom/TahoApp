@@ -5,20 +5,19 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -52,19 +51,15 @@ fun SettingsScreen(viewModel: MainViewModel) {
     val battery by viewModel.batteryLevel.collectAsState()
     val charging by viewModel.isCharging.collectAsState()
     val isRunning by viewModel.isRunning.collectAsState()
+    val accel by viewModel.sensorAccel.collectAsState()
+    val gyro by viewModel.sensorGyro.collectAsState()
 
-    BackHandler { viewModel.closeSettings() }
+    // Inapoi, din Setari, duce la meniul Tahograf.
+    BackHandler { viewModel.selectTab(MainViewModel.Tab.TAHOGRAF) }
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("Setari") },
-                navigationIcon = {
-                    IconButton(onClick = { viewModel.closeSettings() }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Inapoi")
-                    }
-                }
-            )
+            TopAppBar(title = { Text("Setari") })
         }
     ) { padding ->
         Column(
@@ -117,12 +112,26 @@ fun SettingsScreen(viewModel: MainViewModel) {
 
             Section("Senzori")
             Text(
-                "Giroscopul si accelerometrul vor putea fi pornite de aici odata cu colectarea " +
-                    "datelor de senzori (etapa F3).",
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(bottom = 24.dp)
+                "Agregate pe secunda: amplitudinea si dispersia vibratiilor, socurile, rotatiile. " +
+                    "Se colecteaza cat timp ruleaza monitorizarea, si in stationare. " +
+                    "Aproximativ 12 MB pe zi; se exporta cate un fisier pe zi.",
+                style = MaterialTheme.typography.bodySmall
             )
+            SwitchRow("Accelerometru", accel) { viewModel.setSensorAccel(it) }
+            SwitchRow("Giroscop", gyro) { viewModel.setSensorGyro(it) }
+            Spacer(Modifier.height(24.dp))
         }
+    }
+}
+
+@Composable
+private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, modifier = Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = onChange)
     }
 }
 

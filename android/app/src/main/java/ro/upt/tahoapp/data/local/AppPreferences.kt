@@ -91,13 +91,26 @@ class AppPreferences(context: Context) {
         get() = prefs.getLong(KEY_HEARTBEAT, 0)
         set(value) = prefs.edit().putLong(KEY_HEARTBEAT, value).apply()
 
+    // ------------------------------------------------------------- senzori
+
+    /** Colectarea accelerometrului — agregate pe secunda, docs/11. */
+    var sensorAccel: Boolean
+        get() = prefs.getBoolean(KEY_SENSOR_ACCEL, false)
+        set(value) = prefs.edit().putBoolean(KEY_SENSOR_ACCEL, value).apply()
+
+    /** Colectarea giroscopului. */
+    var sensorGyro: Boolean
+        get() = prefs.getBoolean(KEY_SENSOR_GYRO, false)
+        set(value) = prefs.edit().putBoolean(KEY_SENSOR_GYRO, value).apply()
+
     /**
-     * Anunta orice schimbare a setarilor GPS. Apelantul pastreaza referinta
+     * Anunta orice schimbare a setarilor GPS sau de senzori. Apelantul pastreaza referinta
      * intoarsa: SharedPreferences tine ascultatorii doar prin referinte slabe.
      */
     fun onGpsSettingsChanged(callback: () -> Unit): SharedPreferences.OnSharedPreferenceChangeListener {
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (key == KEY_GPS_MODE || key == KEY_BATTERY_THRESHOLD ||
+                key == KEY_SENSOR_ACCEL || key == KEY_SENSOR_GYRO ||
                 key?.startsWith(KEY_INTERVAL_PREFIX) == true
             ) callback()
         }
@@ -121,5 +134,7 @@ class AppPreferences(context: Context) {
         const val KEY_BATTERY_THRESHOLD = "batteryThresholdPct"
         const val KEY_BATTERY_LATCHED = "batteryLowLatched"
         const val KEY_HEARTBEAT = "serviceHeartbeat"
+        const val KEY_SENSOR_ACCEL = "sensorAccel"
+        const val KEY_SENSOR_GYRO = "sensorGyro"
     }
 }

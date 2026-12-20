@@ -29,6 +29,7 @@ import java.time.ZoneId
  * | `TahoApp-jurnal-sapt-AAAA-LL-ZZ.csv` | saptamana (UTC) | jurnalul brut, reimportabil |
  * | `TahoApp-activitati-sapt-AAAA-LL-ZZ.csv` | saptamana (UTC) | perioadele, pentru citit |
  * | `TahoApp-pozitii-zi-AAAA-LL-ZZ.csv` | zi (ora locala) | pozitiile brute |
+ * | `TahoApp-senzori-zi-AAAA-LL-ZZ.csv` | zi (ora locala) | agregatele de senzori, pe secunda |
  *
  * Formatul — separator, zecimale, momente de timp — este descris in [CsvFormat].
  *
@@ -87,8 +88,10 @@ object CsvExporter {
         written += exportActivities(context, zone, now)
         val (points, skipped) = exportPoints(context, zone, now)
         written += points
+        val (sensors, skippedSensors) = exportSensors(context, zone, now)
+        written += sensors
 
-        return ExportSummary(written, skipped)
+        return ExportSummary(written, skipped + skippedSensors)
     }
 
     /**
@@ -196,6 +199,49 @@ object CsvExporter {
         return results to skipped
     }
 
+    /** Agregatele de senzori, cate un fisier pe zi locala (~12 MB la colectare continua). */
+    private suspend fun exportSensors(
+        context: Context,
+        zone: ZoneId,
+        now: Instant
+    ): Pair<List<ExportResult>, Int> {
+        val dao = AppDatabase.get(context).sensorSecondDao()
+        val first = dao.earliestTime() ?: return emptyList<ExportResult>() to 0
+        val last = dao.latestTime() ?: return emptyList<ExportResult>() to 0
+
+        val yesterday = now.atZone(zone).toLocalDate().minusDays(1)
+        val results = mutableListOf<ExportResult>()
+        var skipped = 0
+
+        for (day in CsvFormat.localDays(first, last, zone)) {
+            val name = CsvFormat.dayFileName("senzori", day.date)
+            if (day.date.isBefore(yesterday) && File(exportDir(context), name).exists()) {
+                skipped++
+                continue
+            }
+            val rows = dao.between(day.fromUtc, day.toUtc)
+            if (rows.isEmpty()) continue
+
+            results += write(context, name) { w ->
+                w.write(CsvFormat.SENSORS_HEADER); w.write("\n")
+                rows.forEach { r ->
+                    w.write(
+                        CsvFormat.sensorRow(
+                            r.timeUtc,
+                            r.accSamples,
+                            listOf(r.axRms, r.ayRms, r.azRms, r.axVar, r.ayVar, r.azVar, r.accMagMean, r.accMagMin, r.accMagMax),
+                            r.gyroSamples,
+                            listOf(r.gxRms, r.gyRms, r.gzRms),
+                            zone
+                        )
+                    )
+                    w.write("\n")
+                }
+            }
+        }
+        return results to skipped
+    }
+
     private fun DriverStatus.label(): String = when (this) {
         DriverStatus.DRIVING -> "Condus"
         DriverStatus.WORK -> "Alta munca"
@@ -217,7 +263,7 @@ object CsvExporter {
     private inline fun write(context: Context, fileName: String, body: (Writer) -> Unit): ExportResult {
         val local = File(exportDir(context), fileName)
         local.bufferedWriter(Charsets.UTF_8).use { w ->
-            w.write(CsvFormat.BOM)
+            if (fileName.endsWith(".csv")) w.write(CsvFormat.BOM)
             body(w)
         }
         val uri = runCatching { saveToDownloads(context, local) }.getOrNull()
@@ -251,7 +297,8 @@ object CsvExporter {
 
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, source.name)
-                put(MediaStore.Downloads.MIME_TYPE, "text/csv")
+                // Tipul trebuie sa corespunda extensiei: altfel Android adauga „.csv” la un KML.
+                put(MediaStore.Downloads.MIME_TYPE, mimeOf(source.name))
                 put(MediaStore.Downloads.RELATIVE_PATH, relativePath)
                 put(MediaStore.Downloads.IS_PENDING, 1)
             }
@@ -269,13 +316,17 @@ object CsvExporter {
         return Uri.fromFile(target)
     }
 
+    /** Locurile salvate, ca KML — se importa in Google My Maps sau Google Earth. */
+    fun exportPlaces(context: Context, items: List<PlacesKml.Item>): ExportResult =
+        write(context, "TahoApp-locuri.kml") { w -> w.write(PlacesKml.build(items)) }
+
     // ------------------------------------------------------------------ actiuni
 
     /** Deschide fisierul cu o aplicatie capabila sa citeasca CSV (Excel, Sheets, editor de text). */
     fun open(context: Context, file: File) {
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "text/csv")
+            setDataAndType(uri, mimeOf(file.name))
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(Intent.createChooser(intent, "Deschide ${file.name}").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -285,7 +336,7 @@ object CsvExporter {
     fun share(context: Context, file: File) {
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "text/csv"
+            type = mimeOf(file.name)
             putExtra(Intent.EXTRA_STREAM, uri)
             putExtra(Intent.EXTRA_SUBJECT, file.name)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -297,13 +348,16 @@ object CsvExporter {
 
     // ------------------------------------------------------------------ ajutor
 
+    private fun mimeOf(name: String) =
+        if (name.endsWith(".kml")) "application/vnd.google-earth.kml+xml" else "text/csv"
+
     private fun exportDir(context: Context): File =
         File(context.getExternalFilesDir(null), "export").apply { mkdirs() }
 
     /** Fisierele generate, cele mai recente primele. */
     fun existingFiles(context: Context): List<File> =
         exportDir(context).listFiles()
-            ?.filter { it.extension.equals("csv", ignoreCase = true) }
+            ?.filter { it.extension.equals("csv", ignoreCase = true) || it.extension.equals("kml", ignoreCase = true) }
             ?.sortedByDescending { it.lastModified() }
             ?: emptyList()
 }

@@ -101,4 +101,15 @@ class CsvFormatTest {
         assertEquals(Instant.parse("2026-09-07T00:00:00Z"), w.first().start)
         for (i in 1 until w.size) assertEquals(w[i - 1].end, w[i].start)
     }
+
+    @Test
+    fun `senzorii opriti lasa campurile goale, nu zero`() {
+        val row = CsvFormat.sensorRow(
+            Instant.parse("2026-12-01T08:30:00Z").toEpochMilli(), 50,
+            listOf(0.1, 0.2, 9.81, 0.01, 0.02, 0.03, 9.81, 9.7, 9.9), 0, listOf(null, null, null), canare
+        )
+        assertEquals("2026-12-01T08:30:00+00:00,50,0.1000,0.2000,9.8100,0.0100,0.0200,0.0300,9.8100,9.7000,9.9000,0,,,", row)
+        assertEquals(15, CsvFormat.SENSORS_HEADER.split(",").size)
+        assertEquals(15, row.split(",").size)
+    }
 }

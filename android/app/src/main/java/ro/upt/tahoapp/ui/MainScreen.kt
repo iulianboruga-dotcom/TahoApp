@@ -1,5 +1,7 @@
 package ro.upt.tahoapp.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,7 +17,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -84,9 +90,65 @@ private fun Duration.hhmmss(): String {
     return "%02d:%02d:%02d".format(seconds / 3600, (seconds / 60) % 60, seconds % 60)
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * Ecranul aplicatiei: trei meniuri, in bara de jos — Tahograf, Locuri, Setari.
+ * Mesajele scurte (snackbar) se afiseaza aici, ca sa apara din oricare meniu.
+ */
 @Composable
 fun MainScreen(
+    viewModel: MainViewModel,
+    onRequestPermissions: () -> Unit
+) {
+    val tab by viewModel.tab.collectAsState()
+    val message by viewModel.message.collectAsState()
+    val snackbar = remember { SnackbarHostState() }
+
+    LaunchedEffect(message) {
+        message?.let {
+            snackbar.showSnackbar(it)
+            viewModel.consumeMessage()
+        }
+    }
+
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
+        bottomBar = {
+            NavigationBar {
+                NavigationBarItem(
+                    selected = tab == MainViewModel.Tab.TAHOGRAF,
+                    onClick = { viewModel.selectTab(MainViewModel.Tab.TAHOGRAF) },
+                    icon = { Icon(Icons.Filled.Speed, contentDescription = null) },
+                    label = { Text("Tahograf") }
+                )
+                NavigationBarItem(
+                    selected = tab == MainViewModel.Tab.LOCURI,
+                    onClick = { viewModel.selectTab(MainViewModel.Tab.LOCURI) },
+                    icon = { Icon(Icons.Filled.Place, contentDescription = null) },
+                    label = { Text("Locuri") }
+                )
+                NavigationBarItem(
+                    selected = tab == MainViewModel.Tab.SETARI,
+                    onClick = { viewModel.selectTab(MainViewModel.Tab.SETARI) },
+                    icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
+                    label = { Text("Setari") }
+                )
+            }
+        }
+    ) { padding ->
+        Box(Modifier.fillMaxSize().padding(padding)) {
+            when (tab) {
+                MainViewModel.Tab.TAHOGRAF -> TachographScreen(viewModel, onRequestPermissions)
+                MainViewModel.Tab.LOCURI -> PlacesScreen(viewModel)
+                MainViewModel.Tab.SETARI -> SettingsScreen(viewModel)
+            }
+        }
+    }
+}
+
+/** Meniul Tahograf: starea, limitele, comenzile, istoricul. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TachographScreen(
     viewModel: MainViewModel,
     onRequestPermissions: () -> Unit
 ) {
@@ -97,44 +159,22 @@ fun MainScreen(
     val exporting by viewModel.exporting.collectAsState()
     val eventCount by viewModel.eventCount.collectAsState()
     val pointCount by viewModel.pointCount.collectAsState()
-    val message by viewModel.message.collectAsState()
     val notificationsEnabled by viewModel.notificationsEnabled.collectAsState()
     val dialog by viewModel.dialog.collectAsState()
-    val showSettings by viewModel.showSettings.collectAsState()
     val gpsMode by viewModel.gpsMode.collectAsState()
     val effectiveMode by viewModel.effectiveMode.collectAsState()
     val batteryLevel by viewModel.batteryLevel.collectAsState()
     val pendingGaps by viewModel.pendingGaps.collectAsState()
     val entryGap by viewModel.entryGap.collectAsState()
 
-    val snackbar = remember { SnackbarHostState() }
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris -> viewModel.importJournal(uris) }
 
     LaunchedEffect(Unit) { viewModel.refreshPermissions() }
 
-    LaunchedEffect(message) {
-        message?.let {
-            snackbar.showSnackbar(it)
-            viewModel.consumeMessage()
-        }
-    }
-
-    if (showSettings) {
-        SettingsScreen(viewModel)
-        return
-    }
-
     Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("TahoApp") },
-                actions = {
-                    IconButton(onClick = { viewModel.openSettings() }) {
-                        Icon(Icons.Filled.Settings, contentDescription = "Setari")
-                    }
-                }
-            )
-        },
-        snackbarHost = { SnackbarHost(snackbar) }
+        topBar = { TopAppBar(title = { Text("TahoApp") }) }
     ) { padding ->
         LazyColumn(
             modifier = Modifier
@@ -182,6 +222,12 @@ fun MainScreen(
                     exporting = exporting,
                     onExport = { viewModel.exportAll() }
                 )
+            }
+
+            item {
+                TextButton(onClick = { importLauncher.launch(arrayOf("text/*", "application/octet-stream")) }) {
+                    Text("Importa jurnal din fisier (copie de siguranta)")
+                }
             }
 
             item {

@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import ro.upt.tahoapp.data.AppDatabase
+import ro.upt.tahoapp.data.Place
 import ro.upt.tahoapp.data.local.AppPreferences
 import ro.upt.tahoapp.data.local.DeviceId
 import ro.upt.tahoapp.data.local.EventFactory
@@ -32,6 +33,9 @@ import ro.upt.tahoapp.domain.projection.Gap
 import ro.upt.tahoapp.domain.projection.Gaps
 import ro.upt.tahoapp.domain.rules.RuleEngine561
 import ro.upt.tahoapp.export.CsvExporter
+import ro.upt.tahoapp.export.JournalImporter
+import ro.upt.tahoapp.export.PlacesKml
+import android.net.Uri
 import ro.upt.tahoapp.tracking.TrackingService
 import java.io.File
 import java.time.Duration
@@ -127,11 +131,56 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val batteryLevel: StateFlow<Int?> = TrackingService.batteryLevel
     val isCharging: StateFlow<Boolean> = TrackingService.isCharging
 
-    private val _showSettings = MutableStateFlow(false)
-    val showSettings: StateFlow<Boolean> = _showSettings
+    /** Meniurile aplicatiei. */
+    enum class Tab { TAHOGRAF, LOCURI, SETARI }
 
-    fun openSettings() { _showSettings.value = true }
-    fun closeSettings() { _showSettings.value = false }
+    private val _tab = MutableStateFlow(Tab.TAHOGRAF)
+    val tab: StateFlow<Tab> = _tab
+
+    fun selectTab(tab: Tab) { _tab.value = tab }
+
+    // ------------------------------------------------------------ locuri
+
+    val places: StateFlow<List<Place>> = db.placeDao().observeAll()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    fun savePlace(name: String, kind: String, latitude: Double, longitude: Double, accuracyM: Float) {
+        viewModelScope.launch {
+            db.placeDao().insert(
+                Place(
+                    name = name.ifBlank { "Loc fara nume" },
+                    kind = kind,
+                    latitude = latitude,
+                    longitude = longitude,
+                    accuracyM = accuracyM,
+                    createdUtc = System.currentTimeMillis()
+                )
+            )
+            _message.value = "Loc salvat: ${name.ifBlank { "Loc fara nume" }}"
+        }
+    }
+
+    fun updatePlace(id: Long, name: String, kind: String) {
+        viewModelScope.launch { db.placeDao().update(id, name.ifBlank { "Loc fara nume" }, kind) }
+    }
+
+    fun deletePlace(id: Long) {
+        viewModelScope.launch {
+            db.placeDao().delete(id)
+            _message.value = "Loc sters"
+        }
+    }
+
+    /** Toate locurile intr-un fisier KML, in Descarcari/TahoApp. */
+    fun exportPlaces() {
+        viewModelScope.launch {
+            val items = db.placeDao().getAll().map { PlacesKml.Item(it.name, it.kind, it.latitude, it.longitude) }
+            if (items.isEmpty()) { _message.value = "Nu exista locuri salvate"; return@launch }
+            val r = CsvExporter.exportPlaces(context, items)
+            refreshExports()
+            _message.value = if (r.savedToDownloads) "Salvat in Descarcari/TahoApp: ${r.fileName}" else "Generat: ${r.fileName}"
+        }
+    }
 
     /** Serviciul observa schimbarea prin preferinte si reface cererea de pozitii. */
     fun setGpsMode(mode: GpsMode) {
@@ -143,6 +192,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         prefs.setIntervalMs(mode, ms)
         _intervals.value = GpsMode.entries.associateWith { prefs.intervalMs(it) }
     }
+
+    private val _sensorAccel = MutableStateFlow(prefs.sensorAccel)
+    val sensorAccel: StateFlow<Boolean> = _sensorAccel
+
+    private val _sensorGyro = MutableStateFlow(prefs.sensorGyro)
+    val sensorGyro: StateFlow<Boolean> = _sensorGyro
+
+    fun setSensorAccel(on: Boolean) { prefs.sensorAccel = on; _sensorAccel.value = on }
+
+    fun setSensorGyro(on: Boolean) { prefs.sensorGyro = on; _sensorGyro.value = on }
 
     fun setBatteryThreshold(pct: Int) {
         prefs.batteryThresholdPct = pct
@@ -411,6 +470,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             } finally {
                 _exporting.value = false
             }
+        }
+    }
+
+    /** Restaureaza jurnalul din fisierele alese (F1.4). Fara dubluri, oricate repetari. */
+    fun importJournal(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            val r = try {
+                JournalImporter.import(context, uris)
+            } catch (e: Exception) {
+                _message.value = "Importul a esuat: ${e.message}"
+                return@launch
+            }
+            val parts = mutableListOf("${r.added} evenimente noi")
+            if (r.alreadyPresent > 0) parts += "${r.alreadyPresent} existau deja"
+            if (r.invalidRows > 0) parts += "${r.invalidRows} randuri ilizibile"
+            if (r.rejectedFiles.isNotEmpty()) parts += "${r.rejectedFiles.size} fisiere nu sunt jurnal"
+            _message.value = "Import: " + parts.joinToString(", ")
         }
     }
 
