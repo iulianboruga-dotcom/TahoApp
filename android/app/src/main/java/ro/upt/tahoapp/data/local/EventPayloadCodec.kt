@@ -36,6 +36,7 @@ object EventPayloadCodec {
 
         is EventPayload.ShiftEnded -> JSONObject().apply {
             payload.odometerKm?.let { put("odometerKm", it) }
+            if (payload.automatic) put("automatic", true)
         }
 
         is EventPayload.HistoryDeclared -> JSONObject().apply {
@@ -68,7 +69,8 @@ object EventPayloadCodec {
             )
 
             EventType.SHIFT_ENDED -> EventPayload.ShiftEnded(
-                odometerKm = if (o.has("odometerKm")) o.optInt("odometerKm") else null
+                odometerKm = if (o.has("odometerKm")) o.optInt("odometerKm") else null,
+                automatic = o.optBoolean("automatic", false)
             )
 
             EventType.HISTORY_DECLARED -> EventPayload.HistoryDeclared(
@@ -84,7 +86,7 @@ object EventPayloadCodec {
         o.has("status") -> EventType.STATUS_CHANGED
         o.has("driverId") -> EventType.SHIFT_STARTED
         o.has("currentWeekMinutes") -> EventType.HISTORY_DECLARED
-        o.has("odometerKm") -> EventType.SHIFT_ENDED
+        o.has("odometerKm") || o.has("automatic") -> EventType.SHIFT_ENDED
         else -> EventType.CORRECTION
     }
 

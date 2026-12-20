@@ -42,10 +42,14 @@ class EventFactory(private val deviceId: String) {
         payload = EventPayload.ShiftStarted(driverId, vehicleId, plateNumber, odometerKm)
     )
 
-    fun shiftEnded(odometerKm: Int?, occurredAt: Instant = Instant.now()): Event = build(
+    fun shiftEnded(
+        odometerKm: Int?,
+        occurredAt: Instant = Instant.now(),
+        automatic: Boolean = false
+    ): Event = build(
         type = EventType.SHIFT_ENDED,
         occurredAt = occurredAt,
-        payload = EventPayload.ShiftEnded(odometerKm)
+        payload = EventPayload.ShiftEnded(odometerKm, automatic)
     )
 
     fun historyDeclared(

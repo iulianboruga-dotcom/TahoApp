@@ -24,7 +24,12 @@ import java.time.Instant
 object ActivityProjector {
 
     fun project(events: List<Event>, now: Instant): List<Activity> {
-        val effective = applyCorrections(events).sortedBy { it.occurredAt }
+        // La acelasi moment, sfarsitul de tura se aplica inaintea unei stari noi.
+        // Introducerea manuala incepe exact la momentul opririi; in ordine inversa,
+        // oprirea ar inchide imediat repausul declarat, cu durata zero.
+        val effective = applyCorrections(events).sortedWith(
+            compareBy<Event>({ it.occurredAt }, { if (it.type == EventType.SHIFT_ENDED) 0 else 1 })
+        )
         val activities = mutableListOf<Activity>()
 
         var openIndex = -1

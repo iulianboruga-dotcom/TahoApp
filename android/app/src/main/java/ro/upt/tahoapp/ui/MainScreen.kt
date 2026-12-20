@@ -14,9 +14,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -45,6 +50,8 @@ import ro.upt.tahoapp.domain.model.Activity
 import ro.upt.tahoapp.domain.model.ComplianceState
 import ro.upt.tahoapp.domain.model.DriverStatus
 import ro.upt.tahoapp.domain.model.LimitKind
+import ro.upt.tahoapp.domain.gps.GpsMode
+import ro.upt.tahoapp.domain.projection.Gap
 import ro.upt.tahoapp.domain.rules.RegulationLimits
 import java.io.File
 import java.time.Duration
@@ -93,6 +100,12 @@ fun MainScreen(
     val message by viewModel.message.collectAsState()
     val notificationsEnabled by viewModel.notificationsEnabled.collectAsState()
     val dialog by viewModel.dialog.collectAsState()
+    val showSettings by viewModel.showSettings.collectAsState()
+    val gpsMode by viewModel.gpsMode.collectAsState()
+    val effectiveMode by viewModel.effectiveMode.collectAsState()
+    val batteryLevel by viewModel.batteryLevel.collectAsState()
+    val pendingGaps by viewModel.pendingGaps.collectAsState()
+    val entryGap by viewModel.entryGap.collectAsState()
 
     val snackbar = remember { SnackbarHostState() }
 
@@ -105,8 +118,22 @@ fun MainScreen(
         }
     }
 
+    if (showSettings) {
+        SettingsScreen(viewModel)
+        return
+    }
+
     Scaffold(
-        topBar = { TopAppBar(title = { Text("TahoApp") }) },
+        topBar = {
+            TopAppBar(
+                title = { Text("TahoApp") },
+                actions = {
+                    IconButton(onClick = { viewModel.openSettings() }) {
+                        Icon(Icons.Filled.Settings, contentDescription = "Setari")
+                    }
+                }
+            )
+        },
         snackbarHost = { SnackbarHost(snackbar) }
     ) { padding ->
         LazyColumn(
@@ -117,6 +144,10 @@ fun MainScreen(
         ) {
             if (!notificationsEnabled) {
                 item { NotificationsDisabledBanner() }
+            }
+
+            if (pendingGaps.isNotEmpty()) {
+                item { PendingGapsCard(pendingGaps) { viewModel.openGapEntry(it) } }
             }
 
             item { StatusCard(compliance, isRunning) }
@@ -150,6 +181,15 @@ fun MainScreen(
                     },
                     exporting = exporting,
                     onExport = { viewModel.exportAll() }
+                )
+            }
+
+            item {
+                GpsModeRow(
+                    chosen = gpsMode,
+                    effective = if (isRunning) effectiveMode else null,
+                    battery = batteryLevel,
+                    onSelect = { viewModel.setGpsMode(it) }
                 )
             }
 
@@ -203,6 +243,15 @@ fun MainScreen(
             onCancel = { viewModel.dismissDialog() }
         )
 
+        MainViewModel.Dialog.ManualEntry -> entryGap?.let { gap ->
+            ManualEntryDialog(
+                gap = gap,
+                beforeStart = viewModel.entryBeforeStart,
+                onConfirm = { viewModel.fillGap(it) },
+                onCancel = { viewModel.cancelGapEntry() }
+            )
+        }
+
         MainViewModel.Dialog.ShiftEnd -> ShiftEndDialog(
             initialOdometer = viewModel.lastOdometer,
             onEnd = { km -> viewModel.endShift(km) },
@@ -210,6 +259,71 @@ fun MainScreen(
         )
 
         null -> Unit
+    }
+}
+
+/** Intervalele fara date care asteapta introducerea manuala. */
+@Composable
+private fun PendingGapsCard(gaps: List<Gap>, onFill: (Gap) -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+        colors = CardDefaults.cardColors(containerColor = WORK_COLOR.copy(alpha = 0.12f))
+    ) {
+        Column(Modifier.padding(12.dp)) {
+            Text(
+                if (gaps.size == 1) "Un interval fara date" else "${gaps.size} intervale fara date",
+                fontWeight = FontWeight.SemiBold,
+                color = WORK_COLOR
+            )
+            Text(
+                "Pana nu le completezi, nu conteaza nici ca repaus, nici ca munca. " +
+                    "Contoarele pot fi gresite.",
+                style = MaterialTheme.typography.bodySmall
+            )
+            gaps.sortedByDescending { it.start }.take(5).forEach { gap ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        GAP_FORMAT.format(gap.start) + "  ->  " + GAP_FORMAT.format(gap.end) +
+                            if (gap.automatic) "  (intrerupere)" else "",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = { onFill(gap) }) { Text("Completeaza") }
+                }
+            }
+        }
+    }
+}
+
+private val GAP_FORMAT = DateTimeFormatter.ofPattern("dd.MM HH:mm").withZone(ZoneId.systemDefault())
+
+/** Alegerea rapida a modului GPS. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun GpsModeRow(
+    chosen: GpsMode,
+    effective: GpsMode?,
+    battery: Int?,
+    onSelect: (GpsMode) -> Unit
+) {
+    Column(Modifier.padding(top = 10.dp)) {
+        Text("Mod GPS", style = MaterialTheme.typography.labelLarge)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            GpsMode.entries.forEach { m ->
+                FilterChip(
+                    selected = chosen == m,
+                    onClick = { onSelect(m) },
+                    label = { Text(m.label) }
+                )
+            }
+        }
+        if (effective != null && effective != chosen) {
+            Text(
+                "Aplicat acum: ${effective.label} — baterie ${battery ?: "?"}%, telefonul nu e la incarcat.",
+                style = MaterialTheme.typography.bodySmall,
+                color = WORK_COLOR
+            )
+        }
     }
 }
 

@@ -185,7 +185,8 @@ object CsvExporter {
                     w.write(
                         CsvFormat.pointRow(
                             p.id, p.timeUtc, p.latitude, p.longitude, p.speedKmh,
-                            p.stepMeters, p.accuracyMeters, p.altitude, p.bearing, zone
+                            p.stepMeters, p.accuracyMeters, p.altitude, p.bearing,
+                            p.gpsMode, p.batteryPct, zone
                         )
                     )
                     w.write("\n")

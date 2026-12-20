@@ -34,7 +34,7 @@ import ro.upt.tahoapp.data.local.EventEntity
  */
 @Database(
     entities = [LocationPoint::class, EventEntity::class],
-    version = 4,
+    version = 5,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -47,22 +47,24 @@ abstract class AppDatabase : RoomDatabase() {
     companion object {
 
         /**
-         * Migrarile aplicate in ordine, de la versiunea instalata la cea curenta.
+         * Versiunea 5: modul GPS si nivelul bateriei, la fiecare pozitie.
          *
-         * Lista este goala pentru ca versiunea 4 este prima care nu mai sterge
-         * datele. Fiecare versiune urmatoare isi adauga aici propria migrare.
+         * Doua coloane noi, cu valoare implicita. Pozitiile existente raman
+         * neatinse si primesc valorile „necunoscut”: mod gol, baterie -1.
          *
-         * Exemplu pentru tabelele de senzori care urmeaza:
-         *
-         * ```
-         * private val MIGRATION_4_5 = object : Migration(4, 5) {
-         *     override fun migrate(db: SupportSQLiteDatabase) {
-         *         db.execSQL("CREATE TABLE IF NOT EXISTS sensor_windows (...)")
-         *     }
-         * }
-         * ```
+         * Valorile implicite din SQL trebuie sa fie identice cu cele declarate
+         * prin `@ColumnInfo(defaultValue)` in [LocationPoint]: Room compara schema
+         * rezultata din migrare cu cea asteptata si opreste aplicatia la diferente.
          */
-        private val MIGRATIONS: Array<Migration> = arrayOf()
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE location_points ADD COLUMN gpsMode TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE location_points ADD COLUMN batteryPct INTEGER NOT NULL DEFAULT -1")
+            }
+        }
+
+        /** Migrarile aplicate in ordine, de la versiunea instalata la cea curenta. */
+        private val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_4_5)
 
         @Volatile
         private var instance: AppDatabase? = null

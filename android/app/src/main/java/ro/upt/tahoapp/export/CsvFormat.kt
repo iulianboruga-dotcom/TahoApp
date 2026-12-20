@@ -52,7 +52,7 @@ object CsvFormat {
         "nr,stare,inceput,sfarsit,durata,durata_minute,distanta_km,viteza_max_kmh,puncte"
 
     const val POINTS_HEADER =
-        "id,timp,latitudine,longitudine,viteza_kmh,pas_m,precizie_m,altitudine_m,directie"
+        "id,timp,latitudine,longitudine,viteza_kmh,pas_m,precizie_m,altitudine_m,directie,mod_gps,baterie_pct"
 
     /**
      * `xxx` scrie decalajul intotdeauna ca `+HH:MM`. Varianta `XXX` ar scrie `Z`
@@ -109,6 +109,8 @@ object CsvFormat {
         accuracyMeters: Float,
         altitude: Double,
         bearing: Float,
+        gpsMode: String,
+        batteryPct: Int,
         zone: ZoneId
     ): String = listOf(
         id.toString(),
@@ -119,7 +121,9 @@ object CsvFormat {
         num(stepMeters, 1),
         num(accuracyMeters.toDouble(), 1),
         num(altitude, 1),
-        num(bearing.toDouble(), 0)
+        num(bearing.toDouble(), 0),
+        gpsMode,
+        batteryPct.toString()
     ).joinToString(SEP)
 
     // ------------------------------------------------------------------ nume

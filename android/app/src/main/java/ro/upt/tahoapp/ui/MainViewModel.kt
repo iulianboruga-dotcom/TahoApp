@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import ro.upt.tahoapp.data.AppDatabase
@@ -25,11 +26,15 @@ import ro.upt.tahoapp.domain.model.ComplianceState
 import ro.upt.tahoapp.domain.model.DriverStatus
 import ro.upt.tahoapp.domain.model.EventPayload
 import ro.upt.tahoapp.domain.model.EventType
+import ro.upt.tahoapp.domain.gps.GpsMode
 import ro.upt.tahoapp.domain.projection.ActivityProjector
+import ro.upt.tahoapp.domain.projection.Gap
+import ro.upt.tahoapp.domain.projection.Gaps
 import ro.upt.tahoapp.domain.rules.RuleEngine561
 import ro.upt.tahoapp.export.CsvExporter
 import ro.upt.tahoapp.tracking.TrackingService
 import java.io.File
+import java.time.Duration
 import java.time.Instant
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
@@ -105,6 +110,63 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _dialog = MutableStateFlow<Dialog?>(null)
     val dialog: StateFlow<Dialog?> = _dialog
 
+    // ------------------------------------------------------------- GPS
+
+    private val _gpsMode = MutableStateFlow(prefs.gpsMode)
+    /** Modul ales de sofer. */
+    val gpsMode: StateFlow<GpsMode> = _gpsMode
+
+    private val _intervals = MutableStateFlow(GpsMode.entries.associateWith { prefs.intervalMs(it) })
+    val intervals: StateFlow<Map<GpsMode, Long>> = _intervals
+
+    private val _batteryThreshold = MutableStateFlow(prefs.batteryThresholdPct)
+    val batteryThreshold: StateFlow<Int> = _batteryThreshold
+
+    /** Modul aplicat efectiv de serviciu — poate fi Night din cauza bateriei. */
+    val effectiveMode: StateFlow<GpsMode?> = TrackingService.effectiveMode
+    val batteryLevel: StateFlow<Int?> = TrackingService.batteryLevel
+    val isCharging: StateFlow<Boolean> = TrackingService.isCharging
+
+    private val _showSettings = MutableStateFlow(false)
+    val showSettings: StateFlow<Boolean> = _showSettings
+
+    fun openSettings() { _showSettings.value = true }
+    fun closeSettings() { _showSettings.value = false }
+
+    /** Serviciul observa schimbarea prin preferinte si reface cererea de pozitii. */
+    fun setGpsMode(mode: GpsMode) {
+        prefs.gpsMode = mode
+        _gpsMode.value = mode
+    }
+
+    fun setInterval(mode: GpsMode, ms: Long) {
+        prefs.setIntervalMs(mode, ms)
+        _intervals.value = GpsMode.entries.associateWith { prefs.intervalMs(it) }
+    }
+
+    fun setBatteryThreshold(pct: Int) {
+        prefs.batteryThresholdPct = pct
+        _batteryThreshold.value = prefs.batteryThresholdPct
+    }
+
+    // ------------------------------------------------- intervale fara date
+
+    /**
+     * Intervalele inchise care nu au fost completate: ture oprite si repornite
+     * fara introducere manuala, sau intreruperi ale serviciului.
+     */
+    val pendingGaps: StateFlow<List<Gap>> = events
+        .observeSince(Instant.now().minus(GAP_LOOKBACK))
+        .map { Gaps.pending(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _entryGap = MutableStateFlow<Gap?>(null)
+    /** Intervalul pentru care se cere acum introducerea manuala. */
+    val entryGap: StateFlow<Gap?> = _entryGap
+
+    /** Tura care asteapta introducerea manuala ca sa porneasca. */
+    private var pendingStart: Pair<String, Int>? = null
+
     val lastPlate: String get() = prefs.lastPlate
     val lastOdometer: Int get() = prefs.lastOdometer
 
@@ -160,7 +222,81 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _dialog.value = null
     }
 
+    /**
+     * Ca la introducerea cartelei in tahograf: daca de la ultima oprire a trecut
+     * mai mult de un minut, se cere intai ce a facut soferul intre timp.
+     */
     fun startShift(plate: String, odometerKm: Int) {
+        viewModelScope.launch {
+            val now = Instant.now()
+            val gap = Gaps.openGap(events.since(now.minus(GAP_LOOKBACK)), now)
+            if (gap == null) {
+                doStartShift(plate, odometerKm)
+            } else {
+                pendingStart = plate to odometerKm
+                _entryGap.value = gap
+                _dialog.value = Dialog.ManualEntry
+            }
+        }
+    }
+
+    /** Deschide introducerea manuala pentru un interval ramas necompletat. */
+    fun openGapEntry(gap: Gap) {
+        pendingStart = null
+        _entryGap.value = gap
+        _dialog.value = Dialog.ManualEntry
+    }
+
+    /** Adevarat daca introducerea manuala in curs precede pornirea unei ture. */
+    val entryBeforeStart: Boolean get() = pendingStart != null
+
+    /**
+     * Scrie activitatile declarate pentru interval, apoi — daca e cazul — porneste tura.
+     *
+     * @param choices activitatea si sfarsitul fiecarui segment; ultimul are
+     *   sfarsitul null si se incheie odata cu intervalul
+     */
+    fun fillGap(choices: List<Pair<DriverStatus, Instant?>>) {
+        val shown = _entryGap.value ?: return
+        val start = pendingStart
+        // La pornire, intervalul se incheie acum, nu cand s-a deschis dialogul.
+        val gap = if (start != null) shown.copy(end = Instant.now()) else shown
+        val segments = Gaps.segments(gap, choices)
+        if (segments == null) {
+            _message.value = "Orele nu se potrivesc cu intervalul. Verifica ordinea lor."
+            return
+        }
+
+        viewModelScope.launch {
+            segments.forEach { seg ->
+                events.append(
+                    factory.statusChanged(
+                        status = seg.status,
+                        occurredAt = seg.start,
+                        source = ActivitySource.MANUAL,
+                        manual = true
+                    )
+                )
+            }
+            _entryGap.value = null
+            _dialog.value = null
+            if (start != null) {
+                pendingStart = null
+                doStartShift(start.first, start.second)
+            } else {
+                _message.value = "Interval completat"
+            }
+        }
+    }
+
+    fun cancelGapEntry() {
+        if (pendingStart != null) _message.value = "Tura nu a fost pornita"
+        pendingStart = null
+        _entryGap.value = null
+        _dialog.value = null
+    }
+
+    private fun doStartShift(plate: String, odometerKm: Int) {
         viewModelScope.launch {
             events.append(
                 factory.shiftStarted(
@@ -234,7 +370,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Dialogul care poate fi deschis peste ecranul principal. */
-    enum class Dialog { History, ShiftStart, ShiftEnd }
+    enum class Dialog { History, ShiftStart, ShiftEnd, ManualEntry }
+
+    private companion object {
+        /** Cat de departe in urma se cauta intervale necompletate. */
+        val GAP_LOOKBACK: Duration = Duration.ofDays(60)
+    }
 
     // ------------------------------------------------------------- export
 

@@ -1,5 +1,6 @@
 package ro.upt.tahoapp.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -27,5 +28,16 @@ data class LocationPoint(
     val stepMeters: Double,
     val accuracyMeters: Float,
     val altitude: Double,
-    val bearing: Float
+    val bearing: Float,
+
+    /**
+     * Modul GPS aplicat efectiv cand s-a primit pozitia — `MAXIM`, `MODERAT`,
+     * `NIGHT` sau `CUSTOM`. Gol pentru pozitiile anterioare versiunii 5.
+     */
+    @ColumnInfo(defaultValue = "''")
+    val gpsMode: String = "",
+
+    /** Nivelul bateriei, in procente; -1 daca nu se cunoaste. */
+    @ColumnInfo(defaultValue = "-1")
+    val batteryPct: Int = -1
 )

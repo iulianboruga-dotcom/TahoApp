@@ -9,10 +9,28 @@ Documentul adună într-un singur loc valorile numerice concrete ale sistemului:
 
 ## 1. Achiziția poziției
 
+### Modurile GPS
+
+Intervalul este **fix**, dat de modul ales de șofer, indiferent de stare. Se schimbă **numai manual** — de pe ecranul principal sau din Setări. Intervalul fiecărui mod se poate modifica din Setări, între 1 și 600 de secunde.
+
+| Mod | Interval implicit | Frecvență |
+|---|---|---|
+| **Maxim** | 1 s | 1 Hz |
+| **Moderat** | 2 s | 0,5 Hz |
+| **Night** | 5 s | 0,2 Hz |
+| **Custom** | 3 s | ales de șofer |
+
+**De ce nu mai e adaptiv.** Până la versiunea 0.2.23 intervalul era 30 s în repaus și 10 s în conducere. Comparația cu tahograful (14.09–02.10.2026) a arătat că aplicația pierdea în medie ~30 de minute de condus pe zi, mai ales la începutul perioadelor: la pornirea camionului era încă în ritmul rar, iar 14% din primele două minute ale perioadelor nu aveau nicio poziție.
+
+**Singura schimbare automată: bateria.** Sub prag (implicit **40%**, reglabil) și cu telefonul neconectat la încărcător, se trece pe **Night**. Revenirea la modul ales se face peste **prag + 10 puncte** sau la conectarea încărcătorului; diferența împiedică comutarea în jurul pragului. Un mod care cere poziții mai rar decât Night nu este schimbat. Logica: `BatteryPolicy`.
+
+Fiecare poziție salvată poartă modul aplicat efectiv și nivelul bateriei, pentru măsurarea consumului fiecărui mod.
+
+### Parametri
+
 | Parametru | Valoare | Unde este definit |
 |---|---|---|
-| Interval de solicitare, în conducere | **10 s** | `DRIVING_INTERVAL_MS` |
-| Interval de solicitare, în repaus | **30 s** | `RESTING_INTERVAL_MS` |
+| Interval de solicitare | după mod | `GpsMode`, `AppPreferences.intervalMs` |
 | Tact de evaluare, independent de poziții | **30 s** | `TICK_INTERVAL_MS` |
 | Prioritate | `PRIORITY_HIGH_ACCURACY` | cerere GNSS, precizie maximă |
 | Așteptare poziție precisă | dezactivată | `setWaitForAccurateLocation(false)` |
@@ -21,9 +39,19 @@ Documentul adună într-un singur loc valorile numerice concrete ale sistemului:
 
 Pozițiile cu precizie între 25 și 50 m se păstrează pentru analiză, dar nu participă la deciziile de stare: o măsurătoare în care nu ai încredere este mai rea decât lipsa ei.
 
-Intervalul se adaptează stării. În repaus, o rărire la 30 de secunde nu pierde nimic — trecerea la conducere cere oricum un minut de mișcare susținută pentru a fi confirmată — dar reduce consumul.
+Notificarea și avertizările se recalculează la fiecare tranziție și la fiecare tact, nu la fiecare poziție — la 1 Hz ar însemna o evaluare completă pe secundă.
 
-**Interval real măsurat:** 12,8 s în medie, față de 10 s solicitate. Sistemul de operare grupează cererile pentru economie de baterie.
+### Pornirea și oprirea — modelul cartelei de tahograf
+
+**Oprește** corespunde scoaterii cartelei: tura se închide, GPS-ul se oprește, drumul spre casă nu se înregistrează. **Pornește** corespunde introducerii ei: dacă de la oprire a trecut cel puțin un minut, aplicația cere, ca tahograful, ce a făcut șoferul între timp — repaus (implicit), altă muncă sau disponibilitate, într-una sau mai multe bucăți. Condusul nu se poate declara.
+
+Fără această completare, intervalul rămânea gol: motorul de reguli numără ca repaus doar perioadele marcate explicit, deci a doua zi contorul de 4h30 continua de unde rămăsese, iar după 24 de ore apărea o încălcare falsă de repaus zilnic.
+
+O tură nouă pornește **întotdeauna din repaus**, nu din starea turei precedente.
+
+**Întreruperile** se tratează la fel. Serviciul scrie un semn de viață la fiecare tact. Dacă la repornire a tăcut mai mult de **5 minute**, tura se închide automat la ultimul semn de viață și se deschide una nouă; intervalul apare pe ecranul principal ca „fără date”, de completat. Perioada în curs nu se mai prelungește peste gol — rezolvarea defectului D1. Logica: `Gaps`.
+
+Completarea adaugă în jurnal evenimente `STATUS_CHANGED` cu sursa `MANUAL`; nimic nu se modifică (DA-7).
 
 ### Sursa vitezei
 
@@ -128,7 +156,7 @@ Bază de date **SQLite**, accesată prin **Room**. Fișier: `tahoapp.db`, versiu
 
 ### `location_points` — pozițiile brute
 
-Aproximativ **6.700 de rânduri pe zi** la intervalul măsurat, în jur de 2 MB. Este singurul tabel din care se poate șterge: pozițiile sunt date de diagnostic, nu evidență de timp de muncă.
+Până la versiunea 0.2.23, aproximativ **6.700 de rânduri pe zi**, în jur de 2 MB. În modul Maxim, **86.400 de rânduri pe zi**, aproximativ 8 MB. De la versiunea 5 a bazei de date, fiecare rând are și modul GPS și nivelul bateriei; migrarea 4→5 adaugă cele două coloane fără să atingă rândurile existente. Este singurul tabel din care se poate șterge: pozițiile sunt date de diagnostic, nu evidență de timp de muncă.
 
 Politica de retenție prevăzută: **30 de zile**.
 
@@ -185,6 +213,8 @@ Distanța și viteza maximă se obțin interogând pozițiile care cad în inter
 | `precizie_m` | Raza de eroare raportată | `10.1` |
 | `altitudine_m` | Metri | `515.0` |
 | `directie` | Grade, `-1` dacă lipsește | `-1` |
+| `mod_gps` | Modul aplicat efectiv: `MAXIM`, `MODERAT`, `NIGHT`, `CUSTOM`; gol înainte de versiunea 0.3 | `MAXIM` |
+| `baterie_pct` | Nivelul bateriei; `-1` dacă nu se cunoaște | `87` |
 
 `pas_m` este **brut, nefiltrat**: în staționare, poziția oscilează câțiva metri la fiecare citire, iar acești pași se adună. Un repaus lung poate avea astfel câțiva kilometri de „distanță”. Valoarea este de încredere numai în timpul deplasării.
 

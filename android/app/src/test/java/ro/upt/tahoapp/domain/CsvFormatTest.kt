@@ -39,14 +39,14 @@ class CsvFormatTest {
     }
 
     @Test
-    fun `un rand de pozitie are exact noua coloane, fara virgula zecimala`() {
+    fun `un rand de pozitie are unsprezece coloane, fara virgula zecimala`() {
         val row = CsvFormat.pointRow(
             1, Instant.parse("2026-09-10T20:48:37Z").toEpochMilli(),
-            28.390953, -16.505385, 0.0, 0.0, 18.0f, 513.8, -1f, canare
+            28.390953, -16.505385, 0.0, 0.0, 18.0f, 513.8, -1f, "MAXIM", 87, canare
         )
-        assertEquals("1,2026-09-10T21:48:37+01:00,28.390953,-16.505385,0.0,0.0,18.0,513.8,-1", row)
-        assertEquals(9, row.split(",").size)
-        assertEquals(9, CsvFormat.POINTS_HEADER.split(",").size)
+        assertEquals("1,2026-09-10T21:48:37+01:00,28.390953,-16.505385,0.0,0.0,18.0,513.8,-1,MAXIM,87", row)
+        assertEquals(11, row.split(",").size)
+        assertEquals(11, CsvFormat.POINTS_HEADER.split(",").size)
     }
 
     @Test

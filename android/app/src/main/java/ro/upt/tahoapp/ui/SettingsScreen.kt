@@ -1,0 +1,182 @@
+package ro.upt.tahoapp.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import ro.upt.tahoapp.domain.gps.BatteryPolicy
+import ro.upt.tahoapp.domain.gps.GpsMode
+import java.util.Locale
+
+/**
+ * Setarile aplicatiei: modul GPS, intervalul fiecarui mod, pragul bateriei.
+ *
+ * Toate se salveaza imediat; serviciul le observa si reface cererea de pozitii
+ * fara sa trebuiasca oprit.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(viewModel: MainViewModel) {
+    val mode by viewModel.gpsMode.collectAsState()
+    val intervals by viewModel.intervals.collectAsState()
+    val threshold by viewModel.batteryThreshold.collectAsState()
+    val effective by viewModel.effectiveMode.collectAsState()
+    val battery by viewModel.batteryLevel.collectAsState()
+    val charging by viewModel.isCharging.collectAsState()
+    val isRunning by viewModel.isRunning.collectAsState()
+
+    BackHandler { viewModel.closeSettings() }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Setari") },
+                navigationIcon = {
+                    IconButton(onClick = { viewModel.closeSettings() }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Inapoi")
+                    }
+                }
+            )
+        }
+    ) { padding ->
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .padding(horizontal = 16.dp)
+                .verticalScroll(rememberScrollState())
+        ) {
+            Section("Mod GPS")
+            Text(
+                "Cat de des se cere pozitia. Se schimba numai de aici sau de pe ecranul principal.",
+                style = MaterialTheme.typography.bodySmall
+            )
+            GpsMode.entries.forEach { m ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(selected = mode == m, onClick = { viewModel.setGpsMode(m) })
+                    Text("${m.label} — ${describe(intervals[m] ?: m.defaultIntervalMs)}")
+                }
+            }
+
+            Section("Intervale")
+            Text(
+                "Secunde intre doua pozitii, pentru fiecare mod. Intre 1 si 600.",
+                style = MaterialTheme.typography.bodySmall
+            )
+            GpsMode.entries.forEach { m ->
+                IntervalField(m, intervals[m] ?: m.defaultIntervalMs) { ms -> viewModel.setInterval(m, ms) }
+            }
+
+            Section("Baterie")
+            ThresholdField(threshold) { viewModel.setBatteryThreshold(it) }
+            Text(
+                "Sub $threshold%, cu telefonul neconectat, se trece pe Night. Se revine la modul ales " +
+                    "peste ${threshold + BatteryPolicy.HYSTERESIS_PCT}% sau cand telefonul e pus la incarcat.",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+
+            Section("Acum")
+            Text(
+                "Baterie: " + (battery?.let { "$it%" } ?: "necunoscut") +
+                    if (charging) " (la incarcat)" else ""
+            )
+            Text(
+                if (isRunning) "Mod aplicat: ${effective?.label ?: "-"}" +
+                    if (effective != null && effective != mode) " (din cauza bateriei)" else ""
+                else "Monitorizarea este oprita"
+            )
+
+            Section("Senzori")
+            Text(
+                "Giroscopul si accelerometrul vor putea fi pornite de aici odata cu colectarea " +
+                    "datelor de senzori (etapa F3).",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(bottom = 24.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun Section(title: String) {
+    HorizontalDivider(Modifier.padding(top = 16.dp, bottom = 8.dp))
+    Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+}
+
+/** „1 s (1 Hz)”, „5 s (0,2 Hz)”. */
+private fun describe(ms: Long): String {
+    val s = ms / 1000.0
+    val hz = 1000.0 / ms
+    return String.format(Locale.US, "%s s (%s Hz)", trim(s), trim(hz))
+}
+
+private fun trim(v: Double): String =
+    if (v == Math.floor(v)) v.toLong().toString() else String.format(Locale.US, "%.2f", v).trimEnd('0')
+
+@Composable
+private fun IntervalField(mode: GpsMode, ms: Long, onChange: (Long) -> Unit) {
+    var text by remember(mode) { mutableStateOf(trim(ms / 1000.0)) }
+    val seconds = text.toDoubleOrNull()
+    val valid = seconds != null && seconds >= 1.0 && seconds <= 600.0
+
+    OutlinedTextField(
+        value = text,
+        onValueChange = { v ->
+            text = v.filter { it.isDigit() || it == '.' }.take(6)
+            text.toDoubleOrNull()?.takeIf { it in 1.0..600.0 }?.let { onChange((it * 1000).toLong()) }
+        },
+        label = { Text("${mode.label} (secunde)") },
+        isError = !valid,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+    )
+}
+
+@Composable
+private fun ThresholdField(pct: Int, onChange: (Int) -> Unit) {
+    var text by remember { mutableStateOf(pct.toString()) }
+    val value = text.toIntOrNull()
+
+    OutlinedTextField(
+        value = text,
+        onValueChange = { v ->
+            text = v.filter(Char::isDigit).take(2)
+            text.toIntOrNull()?.takeIf { it in 5..90 }?.let(onChange)
+        },
+        label = { Text("Prag baterie (%)") },
+        isError = value == null || value !in 5..90,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth()
+    )
+}

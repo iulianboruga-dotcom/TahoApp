@@ -18,6 +18,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.runtime.mutableStateListOf
+import ro.upt.tahoapp.domain.model.DriverStatus
+import ro.upt.tahoapp.domain.projection.Gap
+import ro.upt.tahoapp.domain.projection.Gaps
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 /**
  * Intrebarea de la prima pornire (CF28).
@@ -192,3 +204,134 @@ fun ShiftEndDialog(
         dismissButton = { TextButton(onClick = onCancel) { Text("Renunta") } }
     )
 }
+
+/* --------------------------------------------------- introducere manuala */
+
+/** Un rand din introducerea manuala: activitatea si ora la care se termina. */
+private data class EntryRow(val status: DriverStatus, val endText: String)
+
+/**
+ * Introducerea manuala, ca la reintroducerea cartelei in tahograf.
+ *
+ * Intervalul fara date se imparte in una sau mai multe activitati. Implicit,
+ * tot intervalul este repaus — cazul obisnuit, noaptea intre doua ture.
+ * Fiecare activitate in afara de ultima are o ora de sfarsit; ultima se
+ * termina odata cu intervalul. Orele trec peste miezul noptii: „05:30” dupa
+ * o seara inseamna dimineata urmatoare.
+ *
+ * Condusul nu se poate declara — el se masoara.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ManualEntryDialog(
+    gap: Gap,
+    beforeStart: Boolean,
+    onConfirm: (List<Pair<DriverStatus, Instant?>>) -> Unit,
+    onCancel: () -> Unit
+) {
+    val zone = ZoneId.systemDefault()
+    val rows = remember { mutableStateListOf(EntryRow(DriverStatus.REST, "")) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    fun resolve(): List<Pair<DriverStatus, Instant?>>? {
+        val result = mutableListOf<Pair<DriverStatus, Instant?>>()
+        var previous = gap.start
+        rows.forEachIndexed { i, row ->
+            if (i == rows.lastIndex) {
+                result += row.status to null
+            } else {
+                val parts = row.endText.trim().split(":")
+                val h = parts.getOrNull(0)?.toIntOrNull()
+                val m = parts.getOrNull(1)?.toIntOrNull() ?: 0
+                if (h == null || h !in 0..23 || m !in 0..59) return null
+                val end = Gaps.resolveEnd(previous, h, m, zone)
+                result += row.status to end
+                previous = end
+            }
+        }
+        return result
+    }
+
+    AlertDialog(
+        onDismissRequest = { },
+        title = { Text("Introducere manuala") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    "Nu exista date de la ${ENTRY_FORMAT.format(gap.start)} pana la " +
+                        (if (beforeStart) "acum" else ENTRY_FORMAT.format(gap.end)) + ". " +
+                        "Ce ai facut in acest interval?",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                if (gap.automatic) {
+                    Text(
+                        "Inregistrarea s-a intrerupt: telefonul a oprit aplicatia sau s-a descarcat.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
+
+                rows.forEachIndexed { i, row ->
+                    Column(Modifier.padding(top = 12.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Gaps.DECLARABLE.forEach { status ->
+                                FilterChip(
+                                    selected = row.status == status,
+                                    onClick = { rows[i] = row.copy(status = status) },
+                                    label = { Text(status.label()) }
+                                )
+                            }
+                        }
+                        if (i < rows.lastIndex) {
+                            OutlinedTextField(
+                                value = row.endText,
+                                onValueChange = { v ->
+                                    rows[i] = row.copy(endText = v.filter { it.isDigit() || it == ':' }.take(5))
+                                },
+                                label = { Text("pana la ora (HH:MM)") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        } else {
+                            Text(
+                                if (beforeStart) "pana acum" else "pana la ${ENTRY_FORMAT.format(gap.end)}",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                }
+
+                Row(Modifier.padding(top = 8.dp)) {
+                    TextButton(onClick = { rows.add(EntryRow(DriverStatus.WORK, "")) }) {
+                        Text("+ Adauga activitate")
+                    }
+                    if (rows.size > 1) {
+                        TextButton(onClick = { rows.removeAt(rows.lastIndex) }) { Text("Sterge ultima") }
+                    }
+                }
+
+                error?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val choices = resolve()
+                val checkGap = if (beforeStart) gap.copy(end = Instant.now()) else gap
+                when {
+                    choices == null -> error = "Scrie orele sub forma HH:MM."
+                    Gaps.segments(checkGap, choices) == null ->
+                        error = "Orele trebuie sa fie in ordine si in interiorul intervalului."
+                    else -> onConfirm(choices)
+                }
+            }) { Text(if (beforeStart) "Salveaza si porneste" else "Salveaza") }
+        },
+        dismissButton = { TextButton(onClick = onCancel) { Text("Renunta") } }
+    )
+}
+
+private val ENTRY_FORMAT: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("dd.MM HH:mm").withZone(ZoneId.systemDefault())

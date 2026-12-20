@@ -52,7 +52,14 @@ sealed interface EventPayload {
         val odometerKm: Int?
     ) : EventPayload
 
-    data class ShiftEnded(val odometerKm: Int?) : EventPayload
+    data class ShiftEnded(
+        val odometerKm: Int?,
+        /**
+         * Adevarat daca tura a fost inchisa de aplicatie dupa o intrerupere a
+         * serviciului, nu de sofer. Momentul este ultimul semn de viata al serviciului.
+         */
+        val automatic: Boolean = false
+    ) : EventPayload
 
     data class HistoryDeclared(
         val currentWeekMinutes: Long,

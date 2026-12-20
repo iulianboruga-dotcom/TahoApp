@@ -1,6 +1,9 @@
 package ro.upt.tahoapp.data.local
 
 import android.content.Context
+import android.content.SharedPreferences
+import ro.upt.tahoapp.domain.gps.BatteryPolicy
+import ro.upt.tahoapp.domain.gps.GpsMode
 
 /**
  * Preferinte locale.
@@ -53,6 +56,59 @@ class AppPreferences(context: Context) {
         get() = prefs.getString(KEY_DRIVER, "") ?: ""
         set(value) = prefs.edit().putString(KEY_DRIVER, value).apply()
 
+    // ------------------------------------------------------------------ GPS
+
+    /** Modul ales de sofer. Se schimba numai manual. */
+    var gpsMode: GpsMode
+        get() = GpsMode.fromName(prefs.getString(KEY_GPS_MODE, null))
+        set(value) = prefs.edit().putString(KEY_GPS_MODE, value.name).apply()
+
+    /** Intervalul configurat al unui mod, in milisecunde. */
+    fun intervalMs(mode: GpsMode): Long =
+        GpsMode.clampInterval(prefs.getLong(KEY_INTERVAL_PREFIX + mode.name, mode.defaultIntervalMs))
+
+    fun setIntervalMs(mode: GpsMode, ms: Long) {
+        prefs.edit().putLong(KEY_INTERVAL_PREFIX + mode.name, GpsMode.clampInterval(ms)).apply()
+    }
+
+    /** Sub acest nivel, cu telefonul neconectat, se trece pe Night. */
+    var batteryThresholdPct: Int
+        get() = prefs.getInt(KEY_BATTERY_THRESHOLD, BatteryPolicy.DEFAULT_THRESHOLD_PCT)
+        set(value) = prefs.edit().putInt(KEY_BATTERY_THRESHOLD, value.coerceIn(5, 90)).apply()
+
+    /** Starea de baterie descarcata, pastrata peste repornirile serviciului. */
+    var batteryLowLatched: Boolean
+        get() = prefs.getBoolean(KEY_BATTERY_LATCHED, false)
+        set(value) = prefs.edit().putBoolean(KEY_BATTERY_LATCHED, value).apply()
+
+    /**
+     * Ultimul semn de viata al serviciului, in milisecunde UTC; 0 daca nu exista.
+     *
+     * La repornire, diferenta fata de acest moment spune daca a fost o pauza
+     * scurta — se continua — sau o intrerupere, care inchide tura.
+     */
+    var serviceHeartbeat: Long
+        get() = prefs.getLong(KEY_HEARTBEAT, 0)
+        set(value) = prefs.edit().putLong(KEY_HEARTBEAT, value).apply()
+
+    /**
+     * Anunta orice schimbare a setarilor GPS. Apelantul pastreaza referinta
+     * intoarsa: SharedPreferences tine ascultatorii doar prin referinte slabe.
+     */
+    fun onGpsSettingsChanged(callback: () -> Unit): SharedPreferences.OnSharedPreferenceChangeListener {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == KEY_GPS_MODE || key == KEY_BATTERY_THRESHOLD ||
+                key?.startsWith(KEY_INTERVAL_PREFIX) == true
+            ) callback()
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        return listener
+    }
+
+    fun removeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
+        prefs.unregisterOnSharedPreferenceChangeListener(listener)
+    }
+
     private companion object {
         const val KEY_ONBOARDING = "onboardingDone"
         const val KEY_PLATE = "lastPlate"
@@ -60,5 +116,10 @@ class AppPreferences(context: Context) {
         const val KEY_PERSONAL = "personalDevice"
         const val KEY_DRIVER = "driverName"
         const val KEY_DESIRED = "trackingDesired"
+        const val KEY_GPS_MODE = "gpsMode"
+        const val KEY_INTERVAL_PREFIX = "gpsInterval_"
+        const val KEY_BATTERY_THRESHOLD = "batteryThresholdPct"
+        const val KEY_BATTERY_LATCHED = "batteryLowLatched"
+        const val KEY_HEARTBEAT = "serviceHeartbeat"
     }
 }
