@@ -29,10 +29,6 @@ Trei coloane în plus (media accelerației pe fiecare axă). Accelerația înain
 
 Giroscopul separă sigur motocicleta de camion (10–15 °/s față de 1–4). Drumul spre lucru cu motocicleta nu e condus în sensul regulamentului; acum se numără, dacă tura e pornită.
 
-### [?] G6 — Activity Recognition: se mai implementează?
-
-Decizia anterioară era să se implementeze. Între timp, rolul lui de veto îl are giroscopul, iar datele din decembrie arată că ajunge ([docs/11 §6.5](docs/11-Colectarea-datelor-de-senzori.md)). De decis: se renunță definitiv (și se consemnează), sau se adaugă ca al doilea veto.
-
 ### [ ] G5 — Înregistrări brute etichetate
 
 Camion la ralanti, autostradă, 125, 600 — pentru spectru, turația motorului, treptele de viteză. Funcția există (Setări → Înregistrare brută); trebuie strânse datele.
@@ -43,7 +39,7 @@ Camion la ralanti, autostradă, 125, 600 — pentru spectru, turația motorului,
 
 ### [?] S1 — Funcții „smart” bazate pe locurile salvate
 
-Parcarea camionului, depozitele: predicția dacă șoferul e încă la lucru, pornirea și oprirea turei sugerate la parcare. **De discutat înainte de orice implementare.**
+Parcarea camionului, depozitele: predicția dacă șoferul e încă la lucru, pornirea și oprirea turei sugerate la parcare; activitatea la opriri **sugerată, nu decisă** (depozit + ușă trântită + motor oprit → „Muncă?”; ralanti la rampă → „Disponibilitate?”), confirmată de șofer. **De discutat înainte de orice implementare.**
 
 ### [ ] F1 — Contoarele de stare, ca la VDO Counter
 
@@ -106,6 +102,7 @@ Proiectată în `docs/04`. Aici se fac corecțiile de date, pe care telefonul nu
 - [x] **A1** — înregistrarea continuă a vitezei → modurile GPS, Maxim = 1 Hz
 - [x] **A2** — accelerometru și giroscop → agregate pe secundă, înregistrări brute, veto din giroscop
 - [x] **C1** — CF1 și CF2 reformulate după comportamentul validat (`docs/03`, `docs/08 §5`)
+- [x] **A3** — Activity Recognition scos din plan (28.12.2026): veto-ul îl face giroscopul, iar pauza față de muncă o alege șoferul (`docs/08 §5.2`)
 - [x] Detectarea minut cu minut (`MinuteTracker`), validată prin `tools/replay`
 - [x] Condusul fals de noapte cu telefonul nemișcat → veto din giroscop
 - [x] Exporturile reorganizate (CSV internațional, pe zi și săptămână), importul jurnalului, GPX, KML

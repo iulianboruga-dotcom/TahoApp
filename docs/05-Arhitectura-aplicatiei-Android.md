@@ -268,7 +268,7 @@ ro.upt.tahoapp/
 |---|---|
 | `VehicleDataSource` cu `PhoneSensorSource` / `ObdBluetoothSource` | nerealizat; `TrackingService` citește direct `FusedLocationProviderClient` |
 | `SegmentTracker` (fereastră 60 s / 5 min) | înlocuit de `MinuteTracker` (minut cu minut, plus veto din giroscop) — docs/10 §2, docs/12 |
-| Activity Recognition | nefolosit; rolul de veto îl are giroscopul — docs/11 §6 |
+| Activity Recognition | scos din plan (12.2026); rolul de veto îl are giroscopul — docs/08 §5.2, docs/11 §6 |
 | `data/remote`, `SyncWorker` | neîncepute (fără backend) |
 | Hilt | nefolosit; dependențele se creează direct (aplicație mică, fără variante de test pe Android) |
 | — | în plus: modurile GPS, înregistrările brute de senzori, locurile salvate, ecranele Sprint și Senzori, exportul GPX |

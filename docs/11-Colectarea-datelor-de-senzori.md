@@ -158,7 +158,7 @@ Rezultatul acceptabil include și concluzia negativă. Dacă datele arată că s
 | Agregate pe secundă | ca în plan, tabelul `sensor_seconds`, 15 coloane (`SensorWindow`, `SensorCollector`, ~50 Hz) | — |
 | Un fișier de agregate pe **oră** | un fișier pe **zi** (`TahoApp-senzori-zi-…csv`, ~10 MB) | toate celelalte fișiere voluminoase sunt pe zi; un singur fișier de deschis pentru o zi de analiză |
 | Episoade brute de 60 s la 50 Hz, cu etichete fixe | înregistrări de **1 s – 30 min**, la **frecvența maximă** a telefonului (de obicei 200–500 Hz), cu etichetă liberă (propuse: `600`, `125`, `Ralanti camion`, `Autostrada`) — `RawRecorder` | turația motorului e la 25–400 Hz: la 50 Hz s-ar fi „pliat” peste frecvențe false; o jumătate de oră prinde plecarea de acasă, motocicleta și camionul într-un singur fișier |
-| Activity Recognition ca veto (§4.2) | **nu s-a implementat**; rolul de veto îl are giroscopul (§6.5) | giroscopul spune direct „telefonul e nemișcat”, fără latență, fără serviciu Google, cu date pe care le avem deja |
+| Activity Recognition ca veto (§4.2) | **scos din plan** (28.12.2026); rolul de veto îl are giroscopul (§6.5) | giroscopul spune direct „telefonul e nemișcat”, fără latență, fără serviciu Google, cu date pe care le avem deja; pentru pauză față de muncă nu ajută nici unul, nici altul (docs/08 §5.2) |
 
 Formatele: [docs/10 §6](10-Parametrii-sistemului.md).
 

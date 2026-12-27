@@ -152,7 +152,14 @@ TahoApp/
 
 ### 5.2. CF1 și CF2 — revizuite
 
-Lipsa semnalată în TODO (A3, C1): specificația promitea Activity Recognition, codul nu îl folosea. Rezolvare: **CF1 și CF2 au fost reformulate** după comportamentul real și validat — detectarea minut cu minut din GPS, cu veto din giroscop ([docs/03](03-Specificatia-cerintelor.md), [docs/12](12-Validarea-pe-date-reale.md)). Activity Recognition nu este implementat: rolul de veto prevăzut pentru el îl are acum giroscopul, care s-a dovedit suficient pe datele din decembrie ([docs/11 §6](11-Colectarea-datelor-de-senzori.md)). Dacă se adaugă ulterior, intră tot ca veto, fără să modifice CF1. Scenariul ST1 rămâne valabil.
+Lipsa semnalată în TODO (A3, C1): specificația promitea Activity Recognition, codul nu îl folosea. Rezolvare: **CF1 și CF2 au fost reformulate** după comportamentul real și validat — detectarea minut cu minut din GPS, cu veto din giroscop ([docs/03](03-Specificatia-cerintelor.md), [docs/12](12-Validarea-pe-date-reale.md)). **Activity Recognition a fost scos din plan (decizie din 28.12.2026).** Motivele:
+
+- **ca confirmare** a pornirii („în vehicul”), întârzierea serviciului — de ordinul unui minut — ar fi tăiat începutul curselor, exact minutele care lipseau în comparația cu tahograful;
+- **ca veto** („nemișcat” suprimă o săritură de GPS), rolul îl are giroscopul: fără întârziere, verificabil pe datele proprii și validat pe 21–27.12 — elimină exact cele 3 minute false dintr-o săptămână și niciunul real ([docs/11 §6.5](11-Colectarea-datelor-de-senzori.md));
+- **pentru pauză față de muncă** nu ajută: telefonul rămâne de obicei în cabină, iar „pe jos” sau „nemișcat” nu spun dacă șoferul descarcă, așteaptă sau e în pauză. Ca la tahograful real, aceste activități le alege șoferul; senzorii și locurile salvate pot cel mult să **sugereze** (funcțiile bazate pe loc, încă în discuție);
+- ar fi adăugat o dependență de un serviciu Google și o permisiune în plus (`ACTIVITY_RECOGNITION`), fără câștig față de giroscop.
+
+Scenariul ST1 rămâne valabil.
 
 ### 5.3. Componente fără cerință
 
