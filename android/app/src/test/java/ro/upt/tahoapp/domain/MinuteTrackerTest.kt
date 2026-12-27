@@ -115,4 +115,64 @@ class MinuteTrackerTest {
         assertTrue(run(tr, 700).isEmpty())
         assertEquals(DriverStatus.WORK, tr.state)
     }
+
+    // ------------------------------------------------------------ giroscopul
+
+    /** Telefonul pe masa; GPS-ul sare ~90 m, cu viteza falsa, si revine (ca pe 22.12.2026, 00:51). */
+    private fun nightJump(tr: MinuteTracker) {
+        for (s in 0 until 900) {
+            val away = s in 300 until 540
+            val lat = lat0 + (if (away) 90.0 / 111_320.0 else 0.0)
+            val v = if (s in 300 until 310 || s in 540 until 550) 10.0 else 0.0
+            tr.onSample(t0 + s * 1000L, lat, lon0, v, 18.0)
+        }
+    }
+
+    private fun rotate(tr: MinuteTracker, from: Int, to: Int, radS: Double) {
+        for (s in from until to) tr.onRotation(t0 + s * 1000L + 500, radS)
+    }
+
+    @Test
+    fun `fara giroscop, saritura GPS de noapte da condus fals`() {
+        val tr = MinuteTracker()
+        nightJump(tr)
+        assertTrue(run(tr, 1000).any { it.newState == DriverStatus.DRIVING })
+    }
+
+    @Test
+    fun `cu giroscopul nemiscat, saritura GPS nu mai e condus`() {
+        val tr = MinuteTracker()
+        rotate(tr, 0, 900, 0.0009)               // ~0,05 grade/s, ca pe masa
+        nightJump(tr)
+        assertTrue(run(tr, 1000).isEmpty())
+        assertEquals(DriverStatus.REST, tr.state)
+    }
+
+    @Test
+    fun `condusul real, cu giroscopul activ, ramane condus`() {
+        val tr = MinuteTracker()
+        rotate(tr, 0, 900, 0.03)                 // ~1,7 grade/s, camion in mers
+        val m = feed(tr, 0, 60, 0.0)
+        feed(tr, 60, 900, 50.0, start = m)
+        val t = run(tr, 1000)
+        assertEquals(DriverStatus.DRIVING, t.first().newState)
+        assertEquals(t0 + 60_000, t.first().atMillis)
+    }
+
+    @Test
+    fun `cateva secunde de giroscop nu ajung ca sa blocheze minutul`() {
+        val tr = MinuteTracker()
+        for (s in 0 until 900 step 3) tr.onRotation(t0 + s * 1000L, 0.0009)  // 20 de secunde pe minut
+        nightJump(tr)
+        assertTrue(run(tr, 1000).any { it.newState == DriverStatus.DRIVING })
+    }
+
+    @Test
+    fun `cateva smucituri izolate nu anuleaza nemiscarea`() {
+        val tr = MinuteTracker()
+        rotate(tr, 0, 900, 0.0009)
+        for (s in listOf(310, 330, 350)) tr.onRotation(t0 + s * 1000L + 700, 0.5)  // 3 secunde din 60
+        nightJump(tr)
+        assertTrue(run(tr, 1000).isEmpty())
+    }
 }

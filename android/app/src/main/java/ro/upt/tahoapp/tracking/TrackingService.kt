@@ -43,6 +43,7 @@ import ro.upt.tahoapp.data.local.DeviceId
 import ro.upt.tahoapp.data.local.EventFactory
 import ro.upt.tahoapp.data.local.RoomEventRepository
 import ro.upt.tahoapp.domain.detection.MinuteTracker
+import ro.upt.tahoapp.domain.sensors.SensorSecond
 import ro.upt.tahoapp.domain.gps.BatteryPolicy
 import ro.upt.tahoapp.domain.gps.GpsMode
 import ro.upt.tahoapp.domain.model.ActivitySource
@@ -163,6 +164,9 @@ class TrackingService : Service() {
             applySensors()
         }
         sensors = SensorCollector(this) { second ->
+            rotationOf(second)?.let { g ->
+                scope.launch { trackerLock.withLock { tracker.onRotation(second.timeUtc, g) } }
+            }
             scope.launch {
                 db.sensorSecondDao().insert(
                     SensorSecondRow(
@@ -339,6 +343,15 @@ class TrackingService : Service() {
         if (!started) return
         val interval = prefs.intervalMs(decision.effective)
         if (interval != appliedIntervalMs) startLocationUpdates(interval)
+    }
+
+    /** Marimea rotatiei unei secunde (rad/s), sau null daca giroscopul n-a dat citiri. */
+    private fun rotationOf(second: SensorSecond): Double? {
+        if (second.gyroSamples <= 0) return null
+        val x = second.gxRms ?: return null
+        val y = second.gyRms ?: return null
+        val z = second.gzRms ?: return null
+        return Math.sqrt(x * x + y * y + z * z)
     }
 
     /** Porneste sau opreste senzorii, dupa setari. */

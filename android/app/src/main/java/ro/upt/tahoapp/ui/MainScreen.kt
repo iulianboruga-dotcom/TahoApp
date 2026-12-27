@@ -18,8 +18,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Button
@@ -127,6 +129,18 @@ fun MainScreen(
                     label = { Text("Locuri") }
                 )
                 NavigationBarItem(
+                    selected = tab == MainViewModel.Tab.SPRINT,
+                    onClick = { viewModel.selectTab(MainViewModel.Tab.SPRINT) },
+                    icon = { Icon(Icons.Filled.Timer, contentDescription = null) },
+                    label = { Text("Sprint") }
+                )
+                NavigationBarItem(
+                    selected = tab == MainViewModel.Tab.SENZORI,
+                    onClick = { viewModel.selectTab(MainViewModel.Tab.SENZORI) },
+                    icon = { Icon(Icons.Filled.Sensors, contentDescription = null) },
+                    label = { Text("Senzori") }
+                )
+                NavigationBarItem(
                     selected = tab == MainViewModel.Tab.SETARI,
                     onClick = { viewModel.selectTab(MainViewModel.Tab.SETARI) },
                     icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
@@ -139,6 +153,8 @@ fun MainScreen(
             when (tab) {
                 MainViewModel.Tab.TAHOGRAF -> TachographScreen(viewModel, onRequestPermissions)
                 MainViewModel.Tab.LOCURI -> PlacesScreen(viewModel)
+                MainViewModel.Tab.SPRINT -> SprintScreen(viewModel)
+                MainViewModel.Tab.SENZORI -> LiveSensorsScreen(viewModel)
                 MainViewModel.Tab.SETARI -> SettingsScreen(viewModel)
             }
         }

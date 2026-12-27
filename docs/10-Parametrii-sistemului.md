@@ -73,10 +73,14 @@ Detectarea raportează două stări, `DRIVING` și `REST`. `WORK` și `AVAILABIL
 | Precizie maximă luată în calcul | **25 m** | pozițiile mai imprecise nu participă |
 | Fereastra vecinilor | **3 min** | cât de departe se caută poziția dinaintea și de după minut |
 | Așteptare după minut | **15 s** | până se decide minutul |
+| Prag giroscop „nemișcat” | **0,2 °/s** | un minut cu telefonul nemișcat nu poate fi condus |
+| Secunde de giroscop necesare | **30** | sub atât, minutul se decide doar pe GPS |
 
 **Regula.** Deplasarea unui minut se măsoară între ultima poziție dinaintea lui și prima de după el. Minutul e în mișcare dacă are o poziție peste prag *și* o deplasare de cel puțin 40 m, sau o deplasare de peste 80 m oricum. Un minut **fără nicio poziție**, între două minute în mișcare, e considerat în mișcare: semnalul s-a pierdut, vehiculul nu s-a oprit.
 
 **Deplasarea elimină zgomotul.** Un telefon pe noptieră raportează din când în când viteze false, dar nu se mută zeci de metri. Pe reluarea datelor din septembrie, condusul fals de noapte a scăzut de la 25 de minute la zero.
+
+**Verificarea cu giroscopul.** GPS-ul poate sări zeci de metri cu telefonul pe masă, cu viteză falsă și precizie raportată sub 25 m — pe 22.12.2026, la 00:51, acasă, a sărit 88 m și a produs două minute de condus fals. Un telefon într-un vehicul în mers nu stă însă niciodată nemișcat: giroscopul arată 1–4 °/s în camion, ~1 °/s la ralanti, peste 10 °/s pe motocicletă; pe masă ~0,05 °/s. Dacă un minut are cel puțin 30 de secunde de giroscop și cel mult o zecime din ele trec de 0,2 °/s, minutul **nu poate fi condus**, orice ar spune GPS-ul; nici un minut fără poziții nu se mai completează din vecini. Pe 21–27.12.2026, din 1.155 de minute de condus detectate, regula a eliminat exact cele 3 false și niciunul real. Cu giroscopul oprit din Setări, decizia rămâne doar pe GPS.
 
 **Opririle scurte nu mai sunt condus.** Cu fereastra de 5 minute, orice oprire mai scurtă rămânea „condus”; tahograful o trece imediat pe altă activitate. Acum primul minut oprit închide condusul.
 
@@ -185,6 +189,7 @@ Salvate în folderul public **Descărcări/TahoApp** (prin MediaStore, fără pe
 | `TahoApp-pozitii-zi-AAAA-LL-ZZ.csv` | zi locală | pozițiile brute |
 | `TahoApp-senzori-zi-AAAA-LL-ZZ.csv` | zi locală | agregatele de senzori, câte un rând pe secundă |
 | `TahoApp-locuri.kml` | — | locurile salvate; se importă în Google My Maps sau Google Earth |
+| `TahoApp-brut-<eticheta>-AAAA-LL-ZZ_HH-mm-ss.csv` | înregistrare | citirile brute de senzori, la frecvența maximă — pornite manual din Setări, nu din butonul de export |
 
 **Importul jurnalului** (F1.4): butonul „Importă jurnal din fișier” acceptă unul sau mai multe fișiere de jurnal, în oricare dintre formate. Fiecare eveniment are un identificator unic, deci reimportul nu dublează nimic. Fișierele de activități și de poziții nu se pot importa.
 
@@ -227,6 +232,14 @@ Distanța și viteza maximă se obțin interogând pozițiile care cad în inter
 ### Senzori
 
 Agregate pe secundă, după docs/11 §2.1: `timp`, `acc_esantioane`, RMS și varianța accelerației pe fiecare axă (`ax_rms` … `az_var`), magnitudinea vectorului de accelerație (`acc_mag_medie`, `acc_mag_min`, `acc_mag_max`), `giro_esantioane`, RMS-ul vitezei unghiulare (`gx_rms`, `gy_rms`, `gz_rms`). Unități SI: m/s² și rad/s. Un senzor oprit lasă câmpurile **goale**, nu zero. Accelerometrul și giroscopul se pornesc separat, din Setări; colectarea merge cât rulează monitorizarea, și în staționare.
+
+### Înregistrări brute de senzori
+
+Agregatele pe secundă nu pot arăta frecvențe: turația motorului (25–400 Hz, după motor și turație), treptele de viteză, roțile. Pentru acestea, Setări → *Înregistrare brută* pornește o înregistrare scurtă — durata se scrie în secunde (1–1800, deci până la o jumătate de oră) sau se alege din 30 s, 1, 5, 15, 30 de minute — a accelerometrului și giroscopului **cât de repede poate telefonul** (`SENSOR_DELAY_FASTEST`; de obicei 200–500 Hz). Peste 200 Hz, Android 12+ cere permisiunea `HIGH_SAMPLING_RATE_SENSORS`, declarată în manifest și acordată la instalare. Colectarea obișnuită pe secundă continuă în paralel.
+
+Înainte de pornire se alege o **etichetă** — propuse: `600`, `125`, `Ralanti camion`, `Autostrada`, sau orice text. Eticheta și ora locală a pornirii intră în numele fișierului (fără diacritice și spații): `TahoApp-brut-Ralanti-camion-2026-12-27_10-15-03.csv`. Înregistrarea merge și cu ecranul stins (wake lock parțial) și se poate opri înainte de termen; ce s-a înregistrat se salvează în Descărcări/TahoApp.
+
+Coloane: `timp` (UTC, cu milisecunde), `t_s` (secunde de la prima citire, rezoluție 0,1 ms — pentru spectru), `senzor` (`acc`, m/s², cu gravitația; `giro`, rad/s), `x,y,z` (axele telefonului). Cele două senzoare au ritmuri proprii; rândurile lor se intercalează în ordinea sosirii. Un minut la ~400 Hz pe ambele senzori are ~3–4 MB; o jumătate de oră, ~100 MB. După copierea în Descărcări, copia din folderul aplicației se șterge, ca să nu ocupe spațiul de două ori.
 
 ### Jurnal
 
@@ -311,3 +324,24 @@ Toate au aceeași cauză de fond: **o stare care trebuia să fie stabilă era re
 | Supravegherea serviciului | Întreruperile impuse de sistem |
 
 Verificate prin **104 teste unitare**, dintre care 15 adăugate special pentru aceste corecții.
+
+---
+
+## 11. Ecranele Sprint și Senzori
+
+Două meniuri separate de tahograf, în bara de jos.
+
+### Sprint — 0–60, 0–100, distanțe, frânare 100–0
+
+Cronometru de performanță, ca în aplicațiile dedicate. Se alege vehiculul (`600`, `125`, `Camion`, `Altul`) și tipul: **accelerație** sau **frânare**; „Pregătit” armează cronometrul.
+
+- **Accelerație.** Vehiculul trebuie să fie pe loc (sub 3 km/h). Cursa pornește singură la plecare și măsoară timpii până la 30, 50, **60**, 80, **100 km/h** și până la **100, 201, 402 m** (cu viteza la fiecare). Se încheie la 100 km/h + 402 m, când viteza scade cu 10 km/h sub maxim (s-a luat piciorul de pe accelerație) sau după 2 minute.
+- **Frânare 100–0.** După ce viteza trece de 100 km/h, cronometrul pornește când coboară sub 100 și se oprește la oprire; se măsoară timpul și distanța. O încetinire fără oprire, o reaccelerare de peste 5 km/h sau o frânare de peste 20 s nu se socotesc.
+- **Startul** vine din accelerometru (`LaunchDetector`): vectorul accelerației, mediat pe 0,1 s, se abate cu peste 0,6 m/s² de la cel de pe loc timp de 0,2 s. Fără accelerometru, startul se extrapolează din primele două viteze GPS (accelerație constantă).
+- **Trecerile prin praguri** se interpolează între citirile GPS (viteza Doppler), deci nu depind de faptul că o citire cade exact pe prag. Distanța se integrează din viteză. Pe ecran se cere GPS cât de des poate telefonul (cerere la 100 ms); majoritatea dau 1 Hz, unele 5–10 Hz — frecvența obținută se afișează și se salvează cu fiecare cursă.
+- **Filtre:** pozițiile cu precizie peste 20 m se ignoră; o schimbare de viteză peste 15 m/s² (~1,5 g) e un salt GPS și anulează măsurătoarea.
+- **Istoric:** fiecare cursă se salvează (fișier intern `sprint.csv`, nu în baza de date); cel mai bun timp pe vehicul și măsurătoare e marcat cu ★. „Export CSV” scrie `TahoApp-sprint.csv` în Descărcări/TahoApp.
+
+### Senzori — citirile în timp real
+
+GPS (viteză, precizie, altitudine, direcție, poziții pe secundă, **sateliți folosiți / văzuți** și **puterea semnalului** celor mai buni 4, în dB-Hz), accelerometru și giroscop (valori pe axe, mărime, grafic pe ultimele 20 s), bateria (nivel, **temperatură**, încărcare), starea detectată și starea monitorizării. Sateliții și semnalul ajută la golurile de GPS din cabină: semnal slab la toți sateliții înseamnă acoperire sau bruiaj; niciun satelit, GPS oprit de telefon.

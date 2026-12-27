@@ -1,6 +1,8 @@
 package ro.upt.tahoapp.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -11,9 +13,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
@@ -21,10 +27,12 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,6 +41,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import ro.upt.tahoapp.domain.gps.BatteryPolicy
 import ro.upt.tahoapp.domain.gps.GpsMode
+import ro.upt.tahoapp.export.RawRecordingFormat
+import ro.upt.tahoapp.tracking.RawRecorder
 import java.util.Locale
 
 /**
@@ -119,10 +129,127 @@ fun SettingsScreen(viewModel: MainViewModel) {
             )
             SwitchRow("Accelerometru", accel) { viewModel.setSensorAccel(it) }
             SwitchRow("Giroscop", gyro) { viewModel.setSensorGyro(it) }
+
+            RawRecordingSection(viewModel)
             Spacer(Modifier.height(24.dp))
         }
     }
 }
+
+/**
+ * Inregistrarea bruta: cateva minute de accelerometru si giroscop la frecventa
+ * maxima, cu o eticheta, salvate intr-un fisier separat (vezi [RawRecorder]).
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RawRecordingSection(viewModel: MainViewModel) {
+    val state by viewModel.rawState.collectAsState()
+    var label by rememberSaveable { mutableStateOf("") }
+    var durationText by rememberSaveable { mutableStateOf(RawRecordingFormat.DURATIONS_S[1].toString()) }
+    val duration = durationText.toIntOrNull()?.takeIf { it in 1..RawRecordingFormat.MAX_DURATION_S }
+
+    // Fisierul nou apare in lista de pe ecranul Tahograf.
+    LaunchedEffect(state) { if (state is RawRecorder.State.Done) viewModel.refreshExports() }
+
+    val recording = state as? RawRecorder.State.Recording
+    val idle = recording == null
+
+    Section("Inregistrare bruta (frecventa maxima)")
+    Text(
+        "Citirile brute ale accelerometrului si giroscopului, cat de repede poate telefonul " +
+            "(de obicei 200–500 pe secunda), pentru turatia motorului si alte vibratii rapide. " +
+            "Merge si cu ecranul stins. Un minut are ~3 MB, o jumatate de ora ~100 MB; fisierul se " +
+            "salveaza in Descarcari/TahoApp, cu eticheta si ora pornirii in nume.",
+        style = MaterialTheme.typography.bodySmall
+    )
+    OutlinedTextField(
+        value = label,
+        onValueChange = { label = it.take(40) },
+        label = { Text("Eticheta (ex.: 600, ralanti camion)") },
+        singleLine = true,
+        enabled = idle,
+        modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+    )
+    Row(
+        Modifier.horizontalScroll(rememberScrollState()).padding(top = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        RawRecordingFormat.PRESET_LABELS.forEach { p ->
+            FilterChip(selected = label == p, onClick = { label = p }, enabled = idle, label = { Text(p) })
+        }
+    }
+    OutlinedTextField(
+        value = durationText,
+        onValueChange = { v -> durationText = v.filter(Char::isDigit).take(4) },
+        label = { Text("Durata (secunde, 1–${RawRecordingFormat.MAX_DURATION_S})") },
+        isError = duration == null,
+        singleLine = true,
+        enabled = idle,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+    )
+    Row(
+        Modifier.horizontalScroll(rememberScrollState()).padding(top = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        RawRecordingFormat.DURATIONS_S.forEach { d ->
+            FilterChip(
+                selected = duration == d,
+                onClick = { durationText = d.toString() },
+                enabled = idle,
+                label = { Text(durationLabel(d)) }
+            )
+        }
+    }
+
+    if (recording != null) {
+        val elapsed = ((System.currentTimeMillis() - recording.startMs) / 1000).toInt()
+            .coerceIn(0, recording.durationS)
+        val secs = elapsed.coerceAtLeast(1)
+        Text(
+            "Inregistrez „${recording.label.ifBlank { "fara eticheta" }}”: " +
+                "${clock(elapsed)} / ${clock(recording.durationS)}",
+            modifier = Modifier.padding(top = 8.dp)
+        )
+        Text(
+            "Accelerometru ~${recording.accSamples / secs}/s, giroscop ~${recording.gyroSamples / secs}/s",
+            style = MaterialTheme.typography.bodySmall
+        )
+        LinearProgressIndicator(
+            progress = { elapsed / recording.durationS.toFloat() },
+            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
+        )
+        OutlinedButton(onClick = { viewModel.stopRawRecording() }) { Text("Opreste si salveaza") }
+    } else {
+        Button(
+            onClick = { duration?.let { viewModel.startRawRecording(label, it) } },
+            enabled = duration != null,
+            modifier = Modifier.padding(top = 8.dp)
+        ) { Text("Porneste inregistrarea" + (duration?.let { " (${durationLabel(it)})" } ?: "")) }
+        when (val s = state) {
+            is RawRecorder.State.Done -> Text(
+                (if (s.savedToDownloads) "Salvat in Descarcari/TahoApp: " else "Salvat in aplicatie: ") +
+                    "${s.fileName} — ${s.seconds} s, accelerometru ${s.accHz} Hz, giroscop ${s.gyroHz} Hz",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+            is RawRecorder.State.Failed -> Text(
+                "Inregistrarea a esuat: ${s.reason}",
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+            else -> Unit
+        }
+    }
+}
+
+/** „30 s”, „1 min”, „5 min”. */
+private fun durationLabel(seconds: Int): String =
+    if (seconds < 60) "$seconds s" else if (seconds % 60 == 0) "${seconds / 60} min" else clock(seconds)
+
+/** „0:23”, „4:05”. */
+private fun clock(seconds: Int): String = "%d:%02d".format(seconds / 60, seconds % 60)
 
 @Composable
 private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {

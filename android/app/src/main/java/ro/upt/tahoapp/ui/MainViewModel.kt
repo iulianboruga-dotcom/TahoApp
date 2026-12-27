@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import ro.upt.tahoapp.data.AppDatabase
 import ro.upt.tahoapp.data.Place
+import ro.upt.tahoapp.data.SprintStore
 import ro.upt.tahoapp.data.local.AppPreferences
 import ro.upt.tahoapp.data.local.DeviceId
 import ro.upt.tahoapp.data.local.EventFactory
@@ -35,7 +36,10 @@ import ro.upt.tahoapp.domain.rules.RuleEngine561
 import ro.upt.tahoapp.export.CsvExporter
 import ro.upt.tahoapp.export.JournalImporter
 import ro.upt.tahoapp.export.PlacesKml
+import ro.upt.tahoapp.export.SprintCsv
+import ro.upt.tahoapp.domain.sprint.SprintResult
 import android.net.Uri
+import ro.upt.tahoapp.tracking.RawRecorder
 import ro.upt.tahoapp.tracking.TrackingService
 import java.io.File
 import java.time.Duration
@@ -132,7 +136,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val isCharging: StateFlow<Boolean> = TrackingService.isCharging
 
     /** Meniurile aplicatiei. */
-    enum class Tab { TAHOGRAF, LOCURI, SETARI }
+    enum class Tab { TAHOGRAF, LOCURI, SPRINT, SENZORI, SETARI }
 
     private val _tab = MutableStateFlow(Tab.TAHOGRAF)
     val tab: StateFlow<Tab> = _tab
@@ -202,6 +206,48 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setSensorAccel(on: Boolean) { prefs.sensorAccel = on; _sensorAccel.value = on }
 
     fun setSensorGyro(on: Boolean) { prefs.sensorGyro = on; _sensorGyro.value = on }
+
+    // ------------------------------------------------------------ sprint
+
+    private val sprintStore = SprintStore(app)
+    private val _sprints = MutableStateFlow(runCatching { sprintStore.load() }.getOrDefault(emptyList()))
+    /** Cursele de acceleratie si franare, cele mai noi primele. */
+    val sprints: StateFlow<List<SprintCsv.Record>> = _sprints
+
+    fun saveSprint(vehicle: String, result: SprintResult) {
+        viewModelScope.launch {
+            runCatching { sprintStore.add(SprintCsv.Record(vehicle, result)) }
+                .onFailure { _message.value = "Cursa nu s-a putut salva: ${it.message}" }
+            _sprints.value = sprintStore.load()
+        }
+    }
+
+    fun deleteSprint(startMillis: Long) {
+        viewModelScope.launch {
+            sprintStore.remove(startMillis)
+            _sprints.value = sprintStore.load()
+        }
+    }
+
+    fun exportSprints() {
+        viewModelScope.launch {
+            if (_sprints.value.isEmpty()) { _message.value = "Nu exista curse salvate"; return@launch }
+            val r = runCatching { sprintStore.export() }.getOrElse {
+                _message.value = "Exportul a esuat: ${it.message}"; return@launch
+            }
+            refreshExports()
+            _message.value = if (r.savedToDownloads) "Salvat in Descarcari/TahoApp: ${r.fileName}" else "Generat: ${r.fileName}"
+        }
+    }
+
+    // ------------------------------------------------------------ inregistrare bruta
+
+    /** Starea inregistrarii brute de senzori (frecventa maxima, cateva minute). */
+    val rawState: StateFlow<RawRecorder.State> = RawRecorder.state
+
+    fun startRawRecording(label: String, durationS: Int) = RawRecorder.start(context, label, durationS)
+
+    fun stopRawRecording() = RawRecorder.stop()
 
     fun setBatteryThreshold(pct: Int) {
         prefs.batteryThresholdPct = pct

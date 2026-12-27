@@ -31,6 +31,10 @@ import java.time.ZoneId
  * | `TahoApp-pozitii-zi-AAAA-LL-ZZ.csv` | zi (ora locala) | pozitiile brute |
  * | `TahoApp-senzori-zi-AAAA-LL-ZZ.csv` | zi (ora locala) | agregatele de senzori, pe secunda |
  *
+ * Separat, din Setari, se pot face inregistrari brute scurte la frecventa maxima
+ * (`TahoApp-brut-<eticheta>-<moment>.csv`, vezi [RawRecordingFormat]); le scrie
+ * `RawRecorder` si le copiaza in Descarcari prin [publishToDownloads].
+ *
  * Formatul — separator, zecimale, momente de timp — este descris in [CsvFormat].
  *
  * Fisierele se salveaza in folderul public `Descarcari/TahoApp`, de unde pot fi
@@ -316,6 +320,13 @@ object CsvExporter {
         return Uri.fromFile(target)
     }
 
+    /**
+     * Copiaza in `Descarcari/TahoApp` un fisier scris deja in [exportDir] —
+     * de exemplu o inregistrare bruta de senzori. Intoarce `null` daca nu s-a putut.
+     */
+    fun publishToDownloads(context: Context, file: File): Uri? =
+        runCatching { saveToDownloads(context, file) }.getOrNull()
+
     /** Locurile salvate, ca KML — se importa in Google My Maps sau Google Earth. */
     fun exportPlaces(context: Context, items: List<PlacesKml.Item>): ExportResult =
         write(context, "TahoApp-locuri.kml") { w -> w.write(PlacesKml.build(items)) }
@@ -351,7 +362,8 @@ object CsvExporter {
     private fun mimeOf(name: String) =
         if (name.endsWith(".kml")) "application/vnd.google-earth.kml+xml" else "text/csv"
 
-    private fun exportDir(context: Context): File =
+    /** Folderul aplicatiei in care se pastreaza copiile locale ale fisierelor. */
+    internal fun exportDir(context: Context): File =
         File(context.getExternalFilesDir(null), "export").apply { mkdirs() }
 
     /** Fisierele generate, cele mai recente primele. */

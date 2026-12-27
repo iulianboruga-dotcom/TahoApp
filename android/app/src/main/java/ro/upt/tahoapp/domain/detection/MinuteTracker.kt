@@ -33,6 +33,17 @@ import kotlin.math.hypot
  * cand in cand viteze false, dar nu se muta 40 de metri. Pozitiile cu precizie
  * peste [maxAccuracyM] nu participa la decizie.
  *
+ * ## Verificarea cu giroscopul
+ *
+ * GPS-ul poate sari zeci de metri cu telefonul nemiscat, cu viteza falsa si o
+ * precizie raportata buna — asa a aparut condusul fals din 22.12.2026, 00:51,
+ * acasa. Un telefon intr-un vehicul in mers nu sta insa niciodata perfect pe
+ * loc: in camion giroscopul arata 1–4 °/s, la ralanti ~1 °/s, pe motocicleta
+ * peste 10 °/s; pe masa, ~0,05 °/s. De aceea, daca giroscopul arata telefonul
+ * **nemiscat** un minut intreg (vezi [onRotation]), minutul nu poate fi condus,
+ * orice ar spune GPS-ul. Fara date de la giroscop (senzor oprit din setari),
+ * decizia ramane numai pe GPS.
+ *
  * Starea consemnata urmeaza minutele: primul minut in miscare deschide
  * condusul de la inceputul lui, primul minut oprit il inchide.
  *
@@ -46,7 +57,8 @@ class MinuteTracker(
     private val strongDisplacementM: Double = STRONG_DISPLACEMENT_M,
     private val maxAccuracyM: Double = MAX_ACCURACY_M,
     private val neighborWindowMs: Long = NEIGHBOR_WINDOW_MS,
-    private val graceMs: Long = GRACE_MS
+    private val graceMs: Long = GRACE_MS,
+    private val stillGyroRadS: Double = STILL_GYRO_RAD_S
 ) {
 
     data class Transition(val newState: DriverStatus, val atMillis: Long)
@@ -62,6 +74,12 @@ class MinuteTracker(
     /** Inceputul urmatorului minut de decis; null pana la prima pozitie. */
     private var nextMinute: Long? = null
 
+    /**
+     * Rotatia pe secunda (rad/s), din giroscop. Secundele pot sosi usor in afara
+     * ordinii (vin pe alt fir decat pozitiile), deci lista nu e sortata.
+     */
+    private val rotation = ArrayDeque<Pair<Long, Double>>()
+
     /** Ultimul minut decis era in miscare. */
     private var previousMoving = false
 
@@ -74,6 +92,19 @@ class MinuteTracker(
         if (accuracyM > maxAccuracyM) return
         if (buffer.isNotEmpty() && timeMillis < buffer.last().t) return
         buffer.addLast(Sample(timeMillis, lat, lon, speedKmh))
+    }
+
+    /**
+     * Adauga rotatia unei secunde: marimea vitezei unghiulare pe cele trei axe
+     * (RMS), in rad/s. Optional — fara ea, detectarea foloseste numai GPS-ul.
+     */
+    fun onRotation(timeMillis: Long, gyroRadS: Double) {
+        if (gyroRadS.isNaN()) return
+        val decidedUpTo = nextMinute
+        if (decidedUpTo != null && timeMillis < decidedUpTo) return
+        rotation.addLast(timeMillis to gyroRadS)
+        // Fara pozitii, minutele nu se decid si lista nu se goleste; o limitam.
+        while (rotation.size > MAX_ROTATION_SECONDS) rotation.removeFirst()
     }
 
     /**
@@ -92,10 +123,12 @@ class MinuteTracker(
             if (after == null && nowMillis < end + neighborWindowMs) break
 
             val (moving, hasData) = classify(m, end, after)
-            decide(m, moving, hasData, result)
+            val still = isStill(m, end)
+            decide(m, moving && !still, hasData, still, result)
 
             nextMinute = end
             while (buffer.isNotEmpty() && buffer.first().t < end - neighborWindowMs) buffer.removeFirst()
+            rotation.removeAll { it.first < end }
         }
         return result
     }
@@ -122,12 +155,28 @@ class MinuteTracker(
         return moving to inside.isNotEmpty()
     }
 
-    private fun decide(minute: Long, moving: Boolean, hasData: Boolean, out: MutableList<Transition>) {
+    /**
+     * Telefonul a stat nemiscat tot minutul: cel putin [STILL_MIN_SECONDS] secunde
+     * cu giroscop, dintre care cel mult o zecime peste [stillGyroRadS].
+     */
+    private fun isStill(start: Long, end: Long): Boolean {
+        var n = 0
+        var active = 0
+        for ((t, g) in rotation) {
+            if (t < start || t >= end) continue
+            n++
+            if (g >= stillGyroRadS) active++
+        }
+        return n >= STILL_MIN_SECONDS && active * 10 <= n
+    }
+
+    private fun decide(minute: Long, moving: Boolean, hasData: Boolean, still: Boolean, out: MutableList<Transition>) {
         heldHole?.let { hole ->
             heldHole = null
             apply(hole, previousMoving && moving, out)
         }
-        if (!moving && !hasData && previousMoving) {
+        // Un minut fara pozitii se completeaza din vecini, dar nu daca giroscopul il arata nemiscat.
+        if (!moving && !hasData && previousMoving && !still) {
             heldHole = minute
             return
         }
@@ -170,6 +219,21 @@ class MinuteTracker(
 
         /** Cat se asteapta dupa sfarsitul unui minut, pentru pozitia de dupa el. */
         const val GRACE_MS = 15_000L
+
+        /**
+         * Sub 0,2 °/s telefonul e nemiscat. Masurat pe 21–27.12.2026: pe masa
+         * ~0,05 °/s, in camionul parcat cu motorul oprit ~0,05–0,07 °/s, la ralanti
+         * ~1 °/s, in mers 1–4 °/s (camion) si peste 10 °/s (motocicleta). Pe cele
+         * 1.155 de minute de condus detectate in acea saptamana, regula a eliminat
+         * exact cele 3 minute false (telefonul pe loc, GPS-ul sarind) si niciunul real.
+         */
+        const val STILL_GYRO_RAD_S = 0.2 * Math.PI / 180
+
+        /** Cate secunde cu giroscop trebuie sa aiba minutul ca sa poata fi declarat nemiscat. */
+        const val STILL_MIN_SECONDS = 30
+
+        /** Cel mult 20 de minute de rotatii pastrate in asteptarea deciziei. */
+        private const val MAX_ROTATION_SECONDS = 1200
 
         private const val METERS_PER_DEGREE = 111_320.0
     }
