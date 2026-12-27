@@ -273,3 +273,22 @@ Butonul de ștergere a istoricului merită o remarcă separată: era util cât t
 ## 9. Ce urmează
 
 **Ziua 4** — specificația API: endpoint-urile, autentificarea pe roluri, contractul de inserare idempotentă și cel de corecție.
+
+---
+
+## 10. Schema implementată (decembrie 2026)
+
+Jurnalul cu adăugare exclusivă (§2) e implementat ca în proiect: tabelul `events`, inserare idempotentă pe `uuid`, fără `UPDATE` și fără `DELETE`; perioadele se calculează la citire (`ActivityProjector`), nu se stochează — tabelul `activity_projection` (§3.4) nu a fost necesar. Nici `vehicles` (§3.3) nu există încă: numărul de înmatriculare și kilometrajul stau în evenimentul `SHIFT_STARTED`.
+
+Schema locală actuală, versiunea 6:
+
+| Tabel | Rol | Se poate șterge? |
+|---|---|---|
+| `events` | jurnalul — singura sursă de adevăr | nu |
+| `location_points` | pozițiile brute, cu modul GPS și nivelul bateriei | da (date de diagnostic) |
+| `sensor_seconds` | agregatele de accelerometru și giroscop, pe secundă | da |
+| `places` | locurile salvate (parcare, depozit) | da |
+
+Tipurile de evenimente folosite: `SHIFT_STARTED`, `SHIFT_ENDED` (cu marcajul `automatic` pentru tura închisă după o întrerupere), `STATUS_CHANGED` (cu sursa `GPS` sau `MANUAL`; `OBD` e rezervată), `HISTORY_DECLARED`, `CORRECTION`. Golurile dintre ture se completează cu `STATUS_CHANGED` manuale datate la începutul golului — tot prin adăugare.
+
+Coloanele, migrările și formatele de export: [docs/10 §5–§6](10-Parametrii-sistemului.md).

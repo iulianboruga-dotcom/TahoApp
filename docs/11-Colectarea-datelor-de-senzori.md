@@ -2,7 +2,8 @@
 
 Document de lucru. Descrie etapa de explorare care precede orice decizie de algoritm bazat pe accelerometru și giroscop.
 
-Versiunea 0.1 · 30 septembrie 2026
+Versiunea 0.1 · 30 septembrie 2026 — planul explorării (§1–§5)
+Versiunea 0.2 · 28 decembrie 2026 — ce s-a implementat și ce au arătat datele (§6)
 
 ---
 
@@ -18,6 +19,8 @@ Nu știm cum arată semnătura inerțială a unui vehicul, pentru că nu am măs
 Niciuna dintre aceste afirmații nu e verificată. A scrie un clasificator înainte de a avea datele înseamnă a codifica presupuneri în locul măsurătorilor — exact eroarea care a produs perioadele fantomă din prima campanie, unde pragul de viteză fusese ales teoretic, iar zgomotul real s-a dovedit de zece ori mai mare decât se presupusese.
 
 **Concluzie:** în această etapă se colectează, nu se decide. Datele de senzori **nu influențează** nicio tranziție de stare.
+
+> *Decembrie 2026:* explorarea s-a încheiat, iar giroscopul influențează acum o singură decizie, ca veto — vezi §6.5.
 
 ---
 
@@ -143,3 +146,64 @@ Activity Recognition nu distinge șoferul de pasager, la fel ca GPS-ul. Comutare
 Explorarea se încheie când există episoade etichetate din cel puțin două tipuri de vehicul și cel puțin două poziții ale telefonului, plus o săptămână de agregate continue. Abia atunci se decide dacă un algoritm inerțial se justifică.
 
 Rezultatul acceptabil include și concluzia negativă. Dacă datele arată că semnătura inerțială nu adaugă nimic peste filtrul de persistență care funcționează deja, asta se consemnează și se oprește — o măsurătoare care infirmă o ipoteză nu este o etapă eșuată.
+
+---
+
+## 6. Stadiul la 28.12.2026
+
+### 6.1. Ce s-a implementat, față de plan
+
+| Plan (§2) | Implementat | De ce diferă |
+|---|---|---|
+| Agregate pe secundă | ca în plan, tabelul `sensor_seconds`, 15 coloane (`SensorWindow`, `SensorCollector`, ~50 Hz) | — |
+| Un fișier de agregate pe **oră** | un fișier pe **zi** (`TahoApp-senzori-zi-…csv`, ~10 MB) | toate celelalte fișiere voluminoase sunt pe zi; un singur fișier de deschis pentru o zi de analiză |
+| Episoade brute de 60 s la 50 Hz, cu etichete fixe | înregistrări de **1 s – 30 min**, la **frecvența maximă** a telefonului (de obicei 200–500 Hz), cu etichetă liberă (propuse: `600`, `125`, `Ralanti camion`, `Autostrada`) — `RawRecorder` | turația motorului e la 25–400 Hz: la 50 Hz s-ar fi „pliat” peste frecvențe false; o jumătate de oră prinde plecarea de acasă, motocicleta și camionul într-un singur fișier |
+| Activity Recognition ca veto (§4.2) | **nu s-a implementat**; rolul de veto îl are giroscopul (§6.5) | giroscopul spune direct „telefonul e nemișcat”, fără latență, fără serviciu Google, cu date pe care le avem deja |
+
+Formatele: [docs/10 §6](10-Parametrii-sistemului.md).
+
+### 6.2. Datele
+
+- Agregate continue 21–24.12 și 27.12 (camion IVECO, motocicletă Honda Hornet 600, motocicletă de 125 cm³), cu adevărul de pe bonurile tahografului ([docs/12](12-Validarea-pe-date-reale.md)).
+- Telefonul: în camion, fix, ușor înclinat (gravitația pe axa z); pe motocicletă, vertical, în ghiozdan (gravitația pe axa y).
+
+Criteriul de oprire din §5 (două tipuri de vehicul, două poziții ale telefonului, o săptămână de agregate) este îndeplinit.
+
+### 6.3. Răspunsurile la întrebările din §3
+
+**1. Motor pornit / oprit, cu vehiculul pe loc — da, din giroscop.** Rotația, în °/s:
+
+| Stare | Rotație |
+|---|---|
+| Telefon pe masă / motor oprit | ~0,05 |
+| Camion la ralanti, pe loc | ~0,8–1, linie foarte netedă (vibrația motorului) |
+| Camion în mers | 1–4, „zimțat”, cu vârfuri la viraje și manevre |
+| Motocicletă în mers | 10–15, vârfuri peste 100 |
+
+**2. Camion față de autoturism** — fără date cu autoturism.
+
+**3. Motocicleta — da, se recunoaște sigur.** La aceeași viteză, giroscopul arată de 5–13 ori mai multă rotație decât în camion; un singur prag de 0,1 rad/s (~6 °/s) separă 99% din minutele cu motocicleta de 97% din cele cu camionul. Accelerometrul „zgâlțâie” de 2–4 ori mai mult. Cele două motociclete nu se deosebesc prin giroscop (mișcarea ghiozdanului domină), ci prin GPS: peste 70 km/h, 125 abia mai accelerează (0,6–0,85 m/s²), 600 trage la fel ca la 50 km/h (~4 m/s²); la viteză mică, monocilindrul de 125 vibrează de două ori mai mult.
+
+**4. Poziția telefonului** — schimbă orientarea, deci axele pe care apare gravitația, dar nu ordinea de mărime a rotației. Nu s-a testat sistematic (ex. buzunar față de suport, în același vehicul).
+
+**5. Staționare în trafic / motor oprit — da**, prin aceeași semnătură de ralanti de la întrebarea 1. Este exact ce GPS-ul nu poate face.
+
+### 6.4. Constatări în plus
+
+- **Ușa trântită:** un șoc în accelerometru (magnitudinea sare cu 5–12 m/s²) fără rotație în giroscop. Pe 24.12 apar imediat după oprirea motorului (08:47) și înainte de pornirea lui (09:12, 09:14). Ar fi un semnal bun pentru „a urcat / a coborât”.
+- **Vântul pe cabina parcată** nu se vede în agregate: 0,053 °/s în mediană, față de 0,050 acasă.
+- **Accelerația înainte/înapoi se poate reconstrui** din agregate. Media cu semn se pierde, dar mărimea ei pe fiecare axă se calculează exact: √(RMS² − varianță). Cu gravitația luată din cele 535 de opriri și panta corectată din altitudinea GPS, potrivirea cu accelerația din GPS ajunge la corelație 0,69, eroare tipică 0,11 m/s²; accelerările și frânările mari (±2–4 m/s²) ies cu valoarea corectă. Limita e semnul pierdut pe axa cu gravitație mică — de aici recomandarea de a salva și media cu semn (3 coloane).
+- **GPS-ul raportează viteza cu ~1 s întârziere** față de senzori.
+- **Golurile de GPS se pot umple din senzori:** în golul din 23.12, rotația în jurul verticalei plus zgâlțâitul, netezite pe 5 minute, au recuperat 213 din 299 de minute de condus, cu 11 false. Pe zilele cu GPS bun aceeași regulă ar da însă ~136 de minute false (ralanti, telefonul manevrat) — deci numai ca completare a golurilor, nu ca detector principal. Neimplementat.
+
+### 6.5. Decizia: giroscopul ca veto
+
+`MinuteTracker` primește rotația pe secundă; un minut cu cel puțin 30 de secunde de giroscop, dintre care cel mult o zecime peste 0,2 °/s, **nu poate fi condus**, orice ar spune GPS-ul. Este formularea din §4.2 („absența informației nu blochează nimic; sursa auxiliară poate doar să suprime zgomot”), cu altă sursă: fără giroscop, decizia rămâne doar pe GPS. Pe 1.155 de minute de condus detectate în 21–27.12, regula elimină exact cele 3 false și niciunul real ([docs/12 §4.4](12-Validarea-pe-date-reale.md)).
+
+### 6.6. Ce urmează
+
+1. Media cu semn pe fiecare axă în agregate (3 coloane) — accelerația înainte/înapoi exactă.
+2. Înregistrări brute etichetate (camion la ralanti, autostradă, 125, 600) — spectrul, turația, treptele de viteză.
+3. Completarea golurilor de GPS din senzori, după ce se lămurește cauza golurilor.
+4. Motocicleta recunoscută automat din giroscop și exclusă din condusul pentru tahograf.
+

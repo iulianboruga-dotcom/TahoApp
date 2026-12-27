@@ -132,3 +132,39 @@ A doua decizie merită reținută ca observație metodologică: **constrângerea
 ## 4. Ce urmează
 
 Săptămâna 3 începe implementarea, cu `RuleEngine561` — motorul de reguli și testele lui unitare. Este componenta cea mai importantă a proiectului și, nefiind dependentă de Android, poate fi scrisă și verificată integral fără emulator.
+
+---
+
+## 5. Actualizare — decembrie 2026
+
+### 5.1. Structura repository-ului, acum
+
+```
+TahoApp/
+├── docs/              00–12: proiectare (00–09), parametri (10), senzori (11), validare (12)
+├── android/           aplicația; testele în android/app/src/test
+├── tools/replay/      reluarea detectării pe pozițiile înregistrate, comparată cu tahograful
+├── position_files/    exporturi de teren și adevărul de pe tahograf (position_files/tahograf/)
+├── .github/workflows/ compilarea APK-ului
+├── README.md, TODO.md
+└── backend/, web/     neîncepute
+```
+
+### 5.2. CF1 și CF2 — revizuite
+
+Lipsa semnalată în TODO (A3, C1): specificația promitea Activity Recognition, codul nu îl folosea. Rezolvare: **CF1 și CF2 au fost reformulate** după comportamentul real și validat — detectarea minut cu minut din GPS, cu veto din giroscop ([docs/03](03-Specificatia-cerintelor.md), [docs/12](12-Validarea-pe-date-reale.md)). Activity Recognition nu este implementat: rolul de veto prevăzut pentru el îl are acum giroscopul, care s-a dovedit suficient pe datele din decembrie ([docs/11 §6](11-Colectarea-datelor-de-senzori.md)). Dacă se adaugă ulterior, intră tot ca veto, fără să modifice CF1. Scenariul ST1 rămâne valabil.
+
+### 5.3. Componente fără cerință
+
+Adăugate în octombrie–decembrie ca instrumente de diagnostic și de validare, fără corespondent în specificație:
+
+| Componentă | Rol |
+|---|---|
+| Modurile GPS (Maxim, Moderat, Night, Custom) | frecvența poziției, pentru validarea la 1 Hz; regula bateriei |
+| Exporturile CSV pe zi și săptămână, importul jurnalului | analiză, copie de siguranță |
+| Locurile salvate, exportul KML | pregătirea funcțiilor bazate pe loc (parcare, depozit) |
+| Înregistrările brute de senzori, ecranul Senzori | explorarea din docs/11, diagnosticul golurilor de GPS |
+| Exportul GPX | traseele pe hartă |
+| Ecranul Sprint (0–100, frânare) | proiect separat, fără legătură cu evidența timpului de muncă |
+
+Niciuna nu scrie în jurnalul de evenimente, deci nu afectează evidența (DA-7).

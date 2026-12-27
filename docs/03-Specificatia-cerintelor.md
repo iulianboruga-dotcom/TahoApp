@@ -33,8 +33,8 @@ TahoApp monitorizează automat timpul de conducere al unui șofer, folosind senz
 
 | Cod | Cerință | Prioritate |
 |---|---|---|
-| **CF1** | Sistemul detectează automat începerea conducerii, pe baza combinării datelor GPS (viteză peste 5 km/h menținută 60 s) cu starea `IN_VEHICLE` din Activity Recognition API | Obligatorie |
-| **CF2** | Sistemul detectează automat oprirea conducerii, când viteza scade sub 5 km/h pentru minimum 5 minute consecutive | Obligatorie |
+| **CF1** | Sistemul detectează automat începerea conducerii din datele GPS, minut cu minut, ca tahograful: un minut e condus dacă are viteză peste 3 km/h și o deplasare de cel puțin 40 m, sau o deplasare de peste 80 m; un minut în care giroscopul arată telefonul nemișcat nu poate fi condus. *(Revizuită 12.2026: formularea inițială — 5 km/h timp de 60 s, combinat cu `IN_VEHICLE` din Activity Recognition API — a fost înlocuită după comparația cu tahograful; Activity Recognition nu se folosește. Motivele: docs/10 §2, docs/11 §6, docs/12.)* | Obligatorie |
+| **CF2** | Sistemul detectează automat oprirea conducerii: primul minut fără mișcare închide perioada, ca la tahograf. *(Revizuită 12.2026: formularea inițială cerea 5 minute sub 5 km/h; opririle scurte erau astfel numărate drept condus.)* | Obligatorie |
 | **CF3** | Utilizatorul poate porni și opri manual înregistrarea în orice moment, indiferent de starea detectată automat | Obligatorie |
 | **CF4** | Utilizatorul poate selecta manual starea curentă dintre `DRIVING`, `WORK`, `AVAILABILITY` și `REST` | Obligatorie |
 | **CF5** | Sistemul continuă înregistrarea când aplicația este în fundal sau ecranul este stins | Obligatorie |

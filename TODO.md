@@ -1,31 +1,49 @@
 # De făcut
 
 Listă de lucru pentru TahoApp. Ordinea din fiecare secțiune e cea a priorității.
-Actualizat: 30 septembrie 2026.
+Actualizat: 28 decembrie 2026.
 
 Convenție: `[ ]` de făcut · `[~]` în lucru · `[x]` gata · `[?]` de lămurit înainte de a începe
 
 ---
 
-## Defecte cunoscute
+## În lucru — detectarea
 
-### [ ] D1 — Întreruperea lungă a înregistrării rămâne contabilizată ca activitate
+### [~] G1 — Golurile de GPS din cabină
 
-**Simptom.** Pe 22.09, între 12:12 și 16:47, serviciul a fost omorât de sistem în mijlocul unei perioade de condus. La repornire, starea s-a restaurat din jurnal ca „Condus" și perioada a continuat de unde rămăsese. Rezultatul: o perioadă de 287 de minute cu numai 17,4 km parcurși, care a generat o încălcare falsă de condus continuu peste 4h30.
+**Simptom.** Pe 21, 23 și 24.12, GPS-ul a dispărut brusc în timpul condusului, pentru 40 de minute până la 5 ore; 265 din cele 331 de minute de condus ratate în acea săptămână. Nu ține de loc (aceleași drumuri au mers pe 22.12) și nici de serviciu (senzorii au scris în fiecare secundă). Detalii: [docs/12 §4.2](docs/12-Validarea-pe-date-reale.md).
 
-**Cât de des.** O dată în 17 zile de înregistrare. Celelalte 9 întreruperi de peste 10 minute (2,7 ore în total) au căzut toate în repaus, unde nu produc efect.
+**Pasul următor.** Ecranul Senzori, deschis când se pierde semnalul: mulți sateliți cu semnal slab = acoperire sau zgomot (de încercat o zi cu alt încărcător sau fără); niciun satelit = GPS oprit de telefon.
 
-**Cauza.** `restoreFromJournal()` restaurează starea, dar nu se uită la *cât de veche* e ultima poziție. `onTick` nu putea închide fereastra pentru că procesul nu rula.
+**Apoi, de decis.** Numărul de sateliți și puterea semnalului salvate cu fiecare poziție, ca să se vadă și în exporturi.
 
-**Soluția propusă.** La pornirea serviciului: dacă ultima poziție înregistrată e mai veche decât fereastra de oprire (5 min), perioada de condus se închide la momentul acelei ultime poziții, nu se continuă. Timpul dintre ea și repornire devine o perioadă de tip necunoscut, marcată explicit — exact cum tahograful real cere șoferului să completeze manual golul dintre scoaterea și reintroducerea cardului.
+### [ ] G2 — Completarea golurilor din senzori
 
-**De adăugat și.** Un tip de eveniment pentru întreruperea înregistrării, ca golul să fie vizibil în jurnal, nu ascuns.
+Rotația în jurul verticalei plus vibrația, netezite pe 5 minute, au recuperat în golul din 23.12 213 din 299 de minute de condus, cu 11 false ([docs/11 §6.4](docs/11-Colectarea-datelor-de-senzori.md)). Numai ca completare a golurilor: pe zilele cu GPS bun aceeași regulă ar da ~136 de minute false. De făcut după G1.
+
+### [ ] G3 — Media cu semn în agregatele de senzori
+
+Trei coloane în plus (media accelerației pe fiecare axă). Accelerația înainte/înapoi devine exactă — acum se reconstruiește cu semnul pierdut pe o axă.
+
+### [ ] G4 — Motocicleta exclusă din condusul pentru tahograf
+
+Giroscopul separă sigur motocicleta de camion (10–15 °/s față de 1–4). Drumul spre lucru cu motocicleta nu e condus în sensul regulamentului; acum se numără, dacă tura e pornită.
+
+### [?] G6 — Activity Recognition: se mai implementează?
+
+Decizia anterioară era să se implementeze. Între timp, rolul lui de veto îl are giroscopul, iar datele din decembrie arată că ajunge ([docs/11 §6.5](docs/11-Colectarea-datelor-de-senzori.md)). De decis: se renunță definitiv (și se consemnează), sau se adaugă ca al doilea veto.
+
+### [ ] G5 — Înregistrări brute etichetate
+
+Camion la ralanti, autostradă, 125, 600 — pentru spectru, turația motorului, treptele de viteză. Funcția există (Setări → Înregistrare brută); trebuie strânse datele.
 
 ---
 
-## Funcționalități — ecranele inspirate din tahograful real
+## Funcționalități
 
-Toate datele de mai jos există deja în `DrivingLimitsAnalyzer` și `RestAnalyzer`; lipsește doar afișarea. Referința e ecranul *VDO Counter status display* de pe tahograful VDO din IVECO (fotografiile din `position_files/`), documentat în manualul oficial DTCO 1381.
+### [?] S1 — Funcții „smart” bazate pe locurile salvate
+
+Parcarea camionului, depozitele: predicția dacă șoferul e încă la lucru, pornirea și oprirea turei sugerate la parcare. **De discutat înainte de orice implementare.**
 
 ### [ ] F1 — Contoarele de stare, ca la VDO Counter
 
@@ -33,45 +51,39 @@ Toate datele de mai jos există deja în `DrivingLimitsAnalyzer` și `RestAnalyz
 - câte **repausuri zilnice reduse** mai sunt disponibile (maximum 3)
 - **compensarea repausului săptămânal redus** — cât mai e de recuperat și până când
 
-### [ ] F2 — Fereastră cu legenda simbolurilor
+Datele există în `DrivingLimitsAnalyzer` și `RestAnalyzer`; lipsește afișarea.
 
-Cele patru activități, simbolurile de card și persoană, OUT, feribot, și gramatica avertismentelor (`!` = eveniment, `×` = defecțiune).
+### [ ] F2 — Legenda simbolurilor și pictogramele lângă butoane
 
-Sursa: Apendicele 3 din Anexa IC la Regulamentul de punere în aplicare (UE) 2016/799. Pictogramele sunt prescrise prin lege, deci se pot redesena ca vectori proprii. **Nu se copiază** desenele din manualul VDO și nu se imită fontul matricial al Continental.
+Cele patru activități, simbolurile de card și persoană, OUT, feribot, avertismentele (`!` = eveniment, `×` = defecțiune). Sursa: Apendicele 3 din Anexa IC la Regulamentul (UE) 2016/799 — pictogramele sunt prescrise prin lege, deci se redesenează ca vectori proprii. **Nu se copiază** desenele din manualul VDO și nu se imită fontul matricial al Continental.
 
-### [ ] F3 — Simboluri lângă butoane și lângă alarme
+### [ ] F3 — Disclaimer în aplicație
 
-Aceleași pictograme, plasate în interfață, ca un șofer obișnuit cu tahograful să recunoască instant ce înseamnă fiecare buton.
+Ca la VDO: contorul nu scutește șoferul de obligația de a-și evalua singur timpii. Vizibil în aplicație, nu doar în README.
 
-### [ ] F4 — Disclaimer
+### [ ] F4 — Copie de siguranță în cloud
 
-Manualul VDO precizează explicit că propriul contor „nu îl scutește pe utilizator de obligația de a-și evalua singur timpii de conducere și repaus". Aceeași precizare trebuie să apară și în TahoApp, vizibil, nu doar în README.
+Jurnalul și exporturile, păstrate în afara telefonului.
+
+### [ ] F5 — Retenția pozițiilor și a agregatelor
+
+Politica prevăzută e de 30 de zile; deocamdată nu se șterge nimic automat, intenționat. De decis când volumul devine o problemă (~8 MB poziții + ~10 MB senzori pe zi în modul Maxim).
 
 ---
 
-## Amânat deliberat
+## Validare
 
-### [?] A1 — Înregistrarea continuă a vitezei
+### [~] V1 — Comparația cu tahograful, la 1 Hz
 
-**De ce e amânat.** Costul de baterie. Tahograful real înregistrează viteza secundă cu secundă pentru ultimele 24 de ore, ceea ce înseamnă GPS la frecvență maximă permanent — exact opusul intervalului adaptiv care tocmai a înjumătățit consumul.
+Făcută pe 21–24.12 ([docs/12](docs/12-Validarea-pe-date-reale.md)): 93% din condus prins unde GPS-ul a mers. De repetat după rezolvarea G1, cu bonuri noi.
 
-**De lămurit înainte de a începe.** Ce anume înseamnă „viteza" aici:
+### [ ] V2 — Consumul de baterie pe fiecare mod GPS
 
-- înregistrarea de mare frecvență a profilului de viteză, ca la tahograf (`>>` pe bonuri)?
-- detectarea și consemnarea depășirilor de viteză ca evenimente, fără eșantionare continuă?
-- doar afișarea vitezei curente pe ecran?
+Fiecare poziție are modul și nivelul bateriei. De măsurat o zi întreagă pe Moderat și pe Night, fără încărcător. Modul Maxim: ~5–6% pe oră.
 
-A doua variantă costă aproape nimic: pragul se poate verifica pe pozițiile deja colectate, fără să schimbăm intervalul. A treia e gratuită. Prima e cea scumpă.
+### [ ] V3 — Cronometrul Sprint, pe curse reale
 
-**Dacă se face prima variantă.** De măsurat consumul înainte și după, pe o zi întreagă, și de pus un comutator în setări — pornit implicit pe oprit.
-
-### [ ] A2 — Detectarea prin accelerometru și giroscop
-
-Discutată, nedecisă. Ar putea distinge mai bine mișcarea reală de zgomotul GPS în staționare, dar filtrul de persistență rezolvă deja 100% din vârfurile izolate măsurate. Merită doar dacă apare un caz pe care persistența nu-l prinde.
-
-### [ ] A3 — Activity Recognition API (cerința CF1)
-
-Documentată în specificație, niciodată implementată. De decis: se implementează, sau se marchează explicit ca abandonată în `docs/03` și `docs/08`, cu motivul. **Deocamdată specificația promite ceva ce codul nu face** — asta trebuie rezolvat într-un fel sau altul înainte de orice prezentare.
+Frecvența GPS reală a telefonului și comparația cu un timp cunoscut.
 
 ---
 
@@ -87,28 +99,16 @@ Proiectată în `docs/04`. Aici se fac corecțiile de date, pe care telefonul nu
 
 ---
 
-## Validare
+## Gata
 
-### [ ] V1 — Comparație cu bonurile tahografului VDO
-
-Protocolul: pentru fiecare zi, se compară contorul aplicației cu bonul de 24h scos din tahograf — condus zilnic, condus continuu la momentul opririi, pauze cumulate, condus pe două săptămâni.
-
-**Zile curate pentru comparație: 28, 29 și 30 septembrie.** Se evită 22.09, care conține defectul D1.
-
-**Atenție la fusul orar.** Tahograful înregistrează în UTC; aplicația stochează tot în UTC, dar afișează ora locală. În Tenerife (UTC−1 vara) diferența e de o oră — orice nepotrivire de fix o oră e de fus, nu de calcul.
-
-### [ ] V2 — Reconstrucția perioadelor din 11–13 septembrie
-
-Pozițiile brute din acele trei zile există, dar jurnalul de evenimente nu — s-a pierdut la reinstalarea APK-ului cu corecții. Perioadele s-ar putea reconstrui rulând `SegmentTracker` peste pozițiile din CSV. Util și ca test: dacă rezultatul pe 14–30.09 reproduce exact perioadele reale, automatul e verificat pe 17 zile de date, nu doar pe teste sintetice.
-
----
-
-## Documentație
-
-### [ ] C1 — `docs/03` și `docs/08` — starea cerinței CF1
-
-Legat de A3. Trasabilitatea trebuie să spună adevărul.
-
-### [ ] C2 — `docs/10` — parametrii adăugați după corecții
-
-De verificat că praguri, intervale și formatele CSV din document corespund codului actual.
+- [x] **D1** — întreruperea lungă rămânea contabilizată ca activitate → tura se închide automat la ultimul semn de viață, golul rămâne de completat (`Gaps`, `restoreFromJournal`)
+- [x] Pornirea și oprirea ca la cartela de tahograf, cu completarea golului
+- [x] **A1** — înregistrarea continuă a vitezei → modurile GPS, Maxim = 1 Hz
+- [x] **A2** — accelerometru și giroscop → agregate pe secundă, înregistrări brute, veto din giroscop
+- [x] **C1** — CF1 și CF2 reformulate după comportamentul validat (`docs/03`, `docs/08 §5`)
+- [x] Detectarea minut cu minut (`MinuteTracker`), validată prin `tools/replay`
+- [x] Condusul fals de noapte cu telefonul nemișcat → veto din giroscop
+- [x] Exporturile reorganizate (CSV internațional, pe zi și săptămână), importul jurnalului, GPX, KML
+- [x] Locurile salvate; ecranele Sprint și Senzori
+- [x] **C2** — `docs/10` adus la zi cu codul
+- [x] Compilarea pe GitHub reparată (pasul `setup-android` eliminat)

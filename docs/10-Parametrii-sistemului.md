@@ -1,7 +1,7 @@
 # Parametrii sistemului — fișă de referință
 
 **Proiect:** TahoApp — aplicație de tip tahograf digital
-**Actualizat:** 10.09.2026 · versiunea aplicației 0.2
+**Actualizat:** 28.12.2026 · versiunea aplicației 0.2.26+ (detectarea minut cu minut, modurile GPS, ecranele Sprint și Senzori)
 
 Documentul adună într-un singur loc valorile numerice concrete ale sistemului: cât de des se citește poziția, ce praguri declanșează schimbările de stare, ce conțin fișierele exportate. Este fișa la care se revine când o cifră trebuie verificată sau schimbată.
 
@@ -35,7 +35,7 @@ Fiecare poziție salvată poartă modul aplicat efectiv și nivelul bateriei, pe
 | Prioritate | `PRIORITY_HIGH_ACCURACY` | cerere GNSS, precizie maximă |
 | Așteptare poziție precisă | dezactivată | `setWaitForAccurateLocation(false)` |
 | Precizie peste care poziția **nu se salvează** | **50 m** | `MAX_STORED_ACCURACY_METERS` |
-| Precizie peste care poziția **nu influențează starea** | **25 m** | `MAX_DECISION_ACCURACY_METERS` |
+| Precizie peste care poziția **nu influențează starea** | **25 m** | `MinuteTracker.MAX_ACCURACY_M` |
 
 Pozițiile cu precizie între 25 și 50 m se păstrează pentru analiză, dar nu participă la deciziile de stare: o măsurătoare în care nu ai încredere este mai rea decât lipsa ei.
 
@@ -142,7 +142,15 @@ Evaluarea se face **în serviciu**, la fiecare poziție primită și la fiecare 
 
 ## 5. Stocarea locală
 
-Bază de date **SQLite**, accesată prin **Room**. Fișier: `tahoapp.db`, versiunea schemei **4**.
+Bază de date **SQLite**, accesată prin **Room**. Fișier: `tahoapp.db`, versiunea schemei **6**.
+
+| Versiune | Schimbare | Migrare |
+|---|---|---|
+| 4 | `events`, `location_points` | — |
+| 5 | `location_points` + `gpsMode`, `batteryPct` | `MIGRATION_4_5`, `ALTER TABLE … ADD COLUMN` |
+| 6 | tabelele `sensor_seconds` și `places` | `MIGRATION_5_6`, `CREATE TABLE` |
+
+Migrările păstrează toate datele; actualizarea din GitHub Releases se instalează peste versiunea veche (aceeași cheie de semnare, `android/keystore/`).
 
 ### `events` — jurnalul, sursa de adevăr
 
@@ -164,11 +172,24 @@ Bază de date **SQLite**, accesată prin **Room**. Fișier: `tahoapp.db`, versiu
 
 Până la versiunea 0.2.23, aproximativ **6.700 de rânduri pe zi**, în jur de 2 MB. În modul Maxim, **86.400 de rânduri pe zi**, aproximativ 8 MB. De la versiunea 5 a bazei de date, fiecare rând are și modul GPS și nivelul bateriei; migrarea 4→5 adaugă cele două coloane fără să atingă rândurile existente. Este singurul tabel din care se poate șterge: pozițiile sunt date de diagnostic, nu evidență de timp de muncă.
 
-Politica de retenție prevăzută: **30 de zile**.
+Politica de retenție prevăzută: **30 de zile**. Deocamdată nu se șterge nimic automat.
+
+### `sensor_seconds` — agregatele de senzori
+
+Un rând pe secundă, cât rulează monitorizarea cu senzorii porniți: numărul de eșantioane, RMS-ul și varianța accelerației pe fiecare axă, magnitudinea (medie, minim, maxim), numărul de eșantioane de giroscop și RMS-ul vitezei unghiulare pe fiecare axă. ~86.400 de rânduri pe zi. Detalii în [docs/11](11-Colectarea-datelor-de-senzori.md).
+
+### `places` — locurile salvate
+
+Nume, tip (`PARCARE`, `DEPOZIT`, `ALTUL`), latitudine, longitudine, precizia la salvare, momentul salvării. Se pot redenumi și șterge — nu sunt evidență de timp de muncă.
+
+### În afara bazei de date
+
+- `sprint.csv` (folderul intern al aplicației) — istoricul curselor din ecranul Sprint, același format ca exportul (§11);
+- înregistrările brute de senzori se scriu direct ca fișier (§6).
 
 ### Preferințe locale
 
-Nu conțin date de evidență. Doar: dacă întrebarea despre orele anterioare a fost pusă, ultimul număr de înmatriculare, ultimul kilometraj, modul de utilizare.
+Nu conțin date de evidență. Doar: dacă întrebarea despre orele anterioare a fost pusă, ultimul număr de înmatriculare, ultimul kilometraj, modul de utilizare; modul GPS ales și intervalul fiecărui mod; pragul bateriei și starea regulii bateriei; semnul de viață al serviciului; comutatoarele accelerometrului și giroscopului; intervalul fișierelor GPX.
 
 ---
 
@@ -262,7 +283,22 @@ Coloane: `timp` (UTC, cu milisecunde), `t_s` (secunde de la prima citire, rezolu
 
 ## 7. Comportament măsurat
 
-Valori obținute dintr-o perioadă de zece zile de funcționare continuă, 01–10 septembrie 2026.
+Comparația cu tahograful — pe septembrie și pe decembrie — este în [docs/12](12-Validarea-pe-date-reale.md). Mai jos, mărimile tehnice.
+
+### Decembrie 2026, modul Maxim (21–24.12)
+
+| Mărime | Valoare |
+|---|---|
+| Poziții înregistrate | 156.216 (~40.000 pe zi) |
+| Interval între poziții | 1,0 s mediană; 2 s la percentila 90 |
+| Precizie mediană, staționar / în deplasare | 4,8 m / 2,5 m |
+| Condus prins, unde GPS-ul a mers | 93% (834 din 900 de minute) |
+| Goluri de GPS peste 2 min în timpul lucrului | 3 episoade lungi, 0,6–5 h |
+| Consum de baterie, fără încărcător | ~5–6% pe oră |
+
+### Septembrie 2026, versiunea 0.2 (01–10.09)
+
+Valori obținute dintr-o perioadă de zece zile de funcționare continuă.
 
 | Mărime | Valoare |
 |---|---|
@@ -299,7 +335,7 @@ Concluzia care rezultă: **filtrarea după precizie este ineficientă** — pent
 | Bază de date | Room 2.6.1 peste SQLite |
 | Poziționare | Google Play Services Location 21.3.0 |
 
-**Permisiuni solicitate:** localizare precisă și aproximativă, localizare în fundal, serviciu în prim-plan de tip localizare, notificări, blocare de trezire. Scrierea în stocarea externă este cerută doar pe Android 9 și mai vechi.
+**Permisiuni solicitate:** localizare precisă și aproximativă, localizare în fundal, serviciu în prim-plan de tip localizare, notificări, blocare de trezire, senzori la frecvență mare (`HIGH_SAMPLING_RATE_SENSORS`, pentru înregistrările brute; se acordă la instalare). Scrierea în stocarea externă este cerută doar pe Android 9 și mai vechi.
 
 **Permisiunea de acces la internet nu este solicitată.** Aplicația nu conține nicio bibliotecă de rețea și niciun apel către o adresă externă. Funcționarea fără conexiune nu este o proprietate testată, ci una garantată prin construcție.
 
@@ -328,7 +364,7 @@ Toate au aceeași cauză de fond: **o stare care trebuia să fie stabilă era re
 | Filtru de precizie pentru decizie | Vârfuri false provenite din poziții imprecise |
 | Supravegherea serviciului | Întreruperile impuse de sistem |
 
-Verificate prin **104 teste unitare**, dintre care 15 adăugate special pentru aceste corecții.
+Verificate prin **104 teste unitare**, dintre care 15 adăugate special pentru aceste corecții. În decembrie 2026, suita are **212 teste** în 24 de clase — detectarea minut cu minut, verificarea cu giroscopul, golurile, modurile GPS, formatele de fișiere, cronometrul Sprint.
 
 ---
 

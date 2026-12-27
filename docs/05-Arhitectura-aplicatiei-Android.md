@@ -239,3 +239,38 @@ Prototipul măsoară corect timpul, dar nu îl interpretează. Adăugarea stratu
 ## 11. Ce urmează
 
 **Ziua 3** — modelul de date: entitățile Room, câmpurile de sincronizare, schema bazei centrale și strategia de rezolvare a conflictelor.
+
+---
+
+## 12. Starea implementării (decembrie 2026)
+
+Secțiunile de mai sus sunt proiectul din iulie. Implementarea a păstrat principiul — `domain/` fără nicio dependență Android, testat direct pe JVM — dar a simplificat structura: fără Hilt, fără modul de rețea (backend-ul nu e început), cu pachete după funcție.
+
+```
+ro.upt.tahoapp/
+├── domain/                     fără Android — 212 teste unitare
+│   ├── model/                  Event, Activity, DriverStatus, ComplianceState, Violation
+│   ├── projection/             ActivityProjector (jurnal → perioade), Gaps (golurile de completat)
+│   ├── detection/              MinuteTracker (detectarea curentă), SegmentTracker (vechi, pentru comparații)
+│   ├── rules/                  RuleEngine561 și analizoarele articolelor 6–8
+│   ├── notifications/          WarningEvaluator, DriverWarning
+│   ├── gps/                    GpsMode, BatteryPolicy
+│   ├── sensors/                SensorWindow (agregatele pe secundă)
+│   ├── sprint/                 SprintTimer, LaunchDetector (ecranul Sprint)
+│   └── repository/             EventRepository
+├── data/                       Room: AppDatabase (v6), entități, DAO-uri; AppPreferences; SprintStore
+├── export/                     formatele de fișiere: CSV, jurnal (import/export), KML, GPX, brut, sprint
+├── tracking/                   TrackingService, SensorCollector, RawRecorder, watchdog, notificări
+└── ui/                         Compose: Tahograf, Locuri, Sprint, Senzori, Setări, dialogurile
+```
+
+| Proiectat | Implementat |
+|---|---|
+| `VehicleDataSource` cu `PhoneSensorSource` / `ObdBluetoothSource` | nerealizat; `TrackingService` citește direct `FusedLocationProviderClient` |
+| `SegmentTracker` (fereastră 60 s / 5 min) | înlocuit de `MinuteTracker` (minut cu minut, plus veto din giroscop) — docs/10 §2, docs/12 |
+| Activity Recognition | nefolosit; rolul de veto îl are giroscopul — docs/11 §6 |
+| `data/remote`, `SyncWorker` | neîncepute (fără backend) |
+| Hilt | nefolosit; dependențele se creează direct (aplicație mică, fără variante de test pe Android) |
+| — | în plus: modurile GPS, înregistrările brute de senzori, locurile salvate, ecranele Sprint și Senzori, exportul GPX |
+
+Compilarea se face pe GitHub Actions (`.github/workflows/build-apk.yml`); APK-ul semnat se publică în Releases, la eticheta `latest`.
