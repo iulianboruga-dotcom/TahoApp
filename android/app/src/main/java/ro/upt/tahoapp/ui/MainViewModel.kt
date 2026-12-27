@@ -207,6 +207,38 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setSensorGyro(on: Boolean) { prefs.sensorGyro = on; _sensorGyro.value = on }
 
+    // ------------------------------------------------------------ GPX
+
+    private val _gpxInterval = MutableStateFlow(prefs.gpxIntervalS)
+    /** Secunde intre doua puncte in fisierele GPX. */
+    val gpxInterval: StateFlow<Int> = _gpxInterval
+
+    private val _gpxExporting = MutableStateFlow(false)
+    val gpxExporting: StateFlow<Boolean> = _gpxExporting
+
+    fun setGpxInterval(seconds: Int) { prefs.gpxIntervalS = seconds; _gpxInterval.value = prefs.gpxIntervalS }
+
+    /** Cate un GPX pe zi, din toate pozitiile pastrate. */
+    fun exportGpx() {
+        if (_gpxExporting.value) return
+        _gpxExporting.value = true
+        viewModelScope.launch {
+            try {
+                val written = CsvExporter.exportGpx(context, _gpxInterval.value)
+                refreshExports()
+                _message.value = when {
+                    written.isEmpty() -> "Nu exista pozitii de pus pe harta."
+                    written.all { it.savedToDownloads } -> "Salvate ${written.size} fisiere GPX in Descarcari/TahoApp."
+                    else -> "Generate ${written.size} fisiere GPX. Unele nu au putut fi copiate in Descarcari."
+                }
+            } catch (e: Exception) {
+                _message.value = "GPX-ul a esuat: ${e.message}"
+            } finally {
+                _gpxExporting.value = false
+            }
+        }
+    }
+
     // ------------------------------------------------------------ sprint
 
     private val sprintStore = SprintStore(app)

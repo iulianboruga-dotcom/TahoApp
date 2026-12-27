@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import ro.upt.tahoapp.domain.gps.BatteryPolicy
 import ro.upt.tahoapp.domain.gps.GpsMode
+import ro.upt.tahoapp.export.GpxFormat
 
 /**
  * Preferinte locale.
@@ -103,6 +104,11 @@ class AppPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_SENSOR_GYRO, false)
         set(value) = prefs.edit().putBoolean(KEY_SENSOR_GYRO, value).apply()
 
+    /** Intervalul dintre doua puncte in fisierele GPX, in secunde. */
+    var gpxIntervalS: Int
+        get() = prefs.getInt(KEY_GPX_INTERVAL, GpxFormat.DEFAULT_INTERVAL_S)
+        set(value) = prefs.edit().putInt(KEY_GPX_INTERVAL, GpxFormat.clampInterval(value)).apply()
+
     /**
      * Anunta orice schimbare a setarilor GPS sau de senzori. Apelantul pastreaza referinta
      * intoarsa: SharedPreferences tine ascultatorii doar prin referinte slabe.
@@ -136,5 +142,6 @@ class AppPreferences(context: Context) {
         const val KEY_HEARTBEAT = "serviceHeartbeat"
         const val KEY_SENSOR_ACCEL = "sensorAccel"
         const val KEY_SENSOR_GYRO = "sensorGyro"
+        const val KEY_GPX_INTERVAL = "gpxIntervalS"
     }
 }

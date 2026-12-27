@@ -189,6 +189,7 @@ Salvate în folderul public **Descărcări/TahoApp** (prin MediaStore, fără pe
 | `TahoApp-pozitii-zi-AAAA-LL-ZZ.csv` | zi locală | pozițiile brute |
 | `TahoApp-senzori-zi-AAAA-LL-ZZ.csv` | zi locală | agregatele de senzori, câte un rând pe secundă |
 | `TahoApp-locuri.kml` | — | locurile salvate; se importă în Google My Maps sau Google Earth |
+| `TahoApp-traseu-zi-AAAA-LL-ZZ.gpx` | zi locală | traseul, pentru hărți (gpx.studio, Google Earth, Komoot) — din Setări → *Hartă (GPX)* |
 | `TahoApp-brut-<eticheta>-AAAA-LL-ZZ_HH-mm-ss.csv` | înregistrare | citirile brute de senzori, la frecvența maximă — pornite manual din Setări, nu din butonul de export |
 
 **Importul jurnalului** (F1.4): butonul „Importă jurnal din fișier” acceptă unul sau mai multe fișiere de jurnal, în oricare dintre formate. Fiecare eveniment are un identificator unic, deci reimportul nu dublează nimic. Fișierele de activități și de poziții nu se pot importa.
@@ -232,6 +233,10 @@ Distanța și viteza maximă se obțin interogând pozițiile care cad în inter
 ### Senzori
 
 Agregate pe secundă, după docs/11 §2.1: `timp`, `acc_esantioane`, RMS și varianța accelerației pe fiecare axă (`ax_rms` … `az_var`), magnitudinea vectorului de accelerație (`acc_mag_medie`, `acc_mag_min`, `acc_mag_max`), `giro_esantioane`, RMS-ul vitezei unghiulare (`gx_rms`, `gy_rms`, `gz_rms`). Unități SI: m/s² și rad/s. Un senzor oprit lasă câmpurile **goale**, nu zero. Accelerometrul și giroscopul se pornesc separat, din Setări; colectarea merge cât rulează monitorizarea, și în staționare.
+
+### Trasee GPX
+
+Setări → *Hartă (GPX)* scrie câte un fișier GPX 1.1 pe zi, din toate pozițiile păstrate. Intervalul dintre puncte se alege **în secunde** (implicit 5; între 1 și 3600) și se ține minte. Se păstrează prima poziție precisă din fiecare interval; pozițiile cu precizie peste 25 m nu intră; o pauză mai lungă de 3 minute (sau de trei ori intervalul, dacă e mai mare) începe un segment nou, ca harta să nu tragă linii drepte peste golurile de semnal. Timpii sunt în UTC, ca în orice GPX. Toate zilele se rescriu la fiecare apăsare, pentru că intervalul se poate schimba. O zi la 5 s are ~1 MB.
 
 ### Înregistrări brute de senzori
 

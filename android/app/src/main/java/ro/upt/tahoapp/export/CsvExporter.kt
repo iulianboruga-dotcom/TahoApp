@@ -327,6 +327,30 @@ object CsvExporter {
     fun publishToDownloads(context: Context, file: File): Uri? =
         runCatching { saveToDownloads(context, file) }.getOrNull()
 
+    /**
+     * Traseele, cate un GPX pe zi locala, cu cel mult o pozitie la [intervalS]
+     * secunde (vezi [GpxFormat]). Se rescriu toate zilele, pentru ca intervalul
+     * se poate schimba de la un export la altul.
+     */
+    suspend fun exportGpx(context: Context, intervalS: Int): List<ExportResult> {
+        val dao = AppDatabase.get(context).locationPointDao()
+        val first = dao.earliestTime() ?: return emptyList()
+        val last = dao.latestTime() ?: return emptyList()
+        val zone = ZoneId.systemDefault()
+        val results = mutableListOf<ExportResult>()
+        for (day in CsvFormat.localDays(first, last, zone)) {
+            val points = dao.between(day.fromUtc, day.toUtc).map {
+                GpxFormat.Point(it.timeUtc, it.latitude, it.longitude, it.altitude, it.accuracyMeters.toDouble())
+            }
+            val segments = GpxFormat.segments(points, intervalS)
+            if (segments.isEmpty()) continue
+            results += write(context, GpxFormat.fileName(day.date)) { w ->
+                w.write(GpxFormat.build("TahoApp ${day.date}", segments))
+            }
+        }
+        return results
+    }
+
     /** Locurile salvate, ca KML — se importa in Google My Maps sau Google Earth. */
     fun exportPlaces(context: Context, items: List<PlacesKml.Item>): ExportResult =
         write(context, "TahoApp-locuri.kml") { w -> w.write(PlacesKml.build(items)) }
@@ -359,8 +383,11 @@ object CsvExporter {
 
     // ------------------------------------------------------------------ ajutor
 
-    private fun mimeOf(name: String) =
-        if (name.endsWith(".kml")) "application/vnd.google-earth.kml+xml" else "text/csv"
+    private fun mimeOf(name: String) = when {
+        name.endsWith(".kml") -> "application/vnd.google-earth.kml+xml"
+        name.endsWith(".gpx") -> "application/gpx+xml"
+        else -> "text/csv"
+    }
 
     /** Folderul aplicatiei in care se pastreaza copiile locale ale fisierelor. */
     internal fun exportDir(context: Context): File =
@@ -369,7 +396,7 @@ object CsvExporter {
     /** Fisierele generate, cele mai recente primele. */
     fun existingFiles(context: Context): List<File> =
         exportDir(context).listFiles()
-            ?.filter { it.extension.equals("csv", ignoreCase = true) || it.extension.equals("kml", ignoreCase = true) }
+            ?.filter { f -> listOf("csv", "kml", "gpx").any { f.extension.equals(it, ignoreCase = true) } }
             ?.sortedByDescending { it.lastModified() }
             ?: emptyList()
 }

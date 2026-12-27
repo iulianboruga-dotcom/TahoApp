@@ -41,6 +41,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import ro.upt.tahoapp.domain.gps.BatteryPolicy
 import ro.upt.tahoapp.domain.gps.GpsMode
+import ro.upt.tahoapp.export.GpxFormat
 import ro.upt.tahoapp.export.RawRecordingFormat
 import ro.upt.tahoapp.tracking.RawRecorder
 import java.util.Locale
@@ -131,6 +132,7 @@ fun SettingsScreen(viewModel: MainViewModel) {
             SwitchRow("Giroscop", gyro) { viewModel.setSensorGyro(it) }
 
             RawRecordingSection(viewModel)
+            GpxSection(viewModel)
             Spacer(Modifier.height(24.dp))
         }
     }
@@ -242,6 +244,45 @@ private fun RawRecordingSection(viewModel: MainViewModel) {
             else -> Unit
         }
     }
+}
+
+/** Fisiere GPX cu traseele zilnice, pentru gpx.studio, Google Earth, Komoot. */
+@Composable
+private fun GpxSection(viewModel: MainViewModel) {
+    val interval by viewModel.gpxInterval.collectAsState()
+    val exporting by viewModel.gpxExporting.collectAsState()
+    var text by rememberSaveable { mutableStateOf(interval.toString()) }
+    val value = text.toIntOrNull()?.takeIf { it in GpxFormat.MIN_INTERVAL_S..GpxFormat.MAX_INTERVAL_S }
+
+    Section("Harta (GPX)")
+    Text(
+        "Cate un fisier GPX pe zi, cu traseul, in Descarcari/TahoApp. Se deschide pe gpx.studio " +
+            "(trage fisierul in pagina), in Google Earth sau in Komoot. Pozitiile mai imprecise de " +
+            "${GpxFormat.MAX_ACCURACY_M.toInt()} m nu intra; golurile de peste 3 minute rup traseul.",
+        style = MaterialTheme.typography.bodySmall
+    )
+    OutlinedTextField(
+        value = text,
+        onValueChange = { v ->
+            text = v.filter(Char::isDigit).take(4)
+            text.toIntOrNull()?.takeIf { it in GpxFormat.MIN_INTERVAL_S..GpxFormat.MAX_INTERVAL_S }
+                ?.let { viewModel.setGpxInterval(it) }
+        },
+        label = { Text("Un punct la fiecare (secunde)") },
+        isError = value == null,
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+    )
+    Text(
+        "1 s pastreaza tot (fisiere mari); 5 s e destul pentru harta; 30–60 s pentru o privire de ansamblu.",
+        style = MaterialTheme.typography.bodySmall
+    )
+    Button(
+        onClick = { viewModel.exportGpx() },
+        enabled = value != null && !exporting,
+        modifier = Modifier.padding(top = 8.dp)
+    ) { Text(if (exporting) "Se creeaza…" else "Creeaza fisiere GPX") }
 }
 
 /** „30 s”, „1 min”, „5 min”. */
