@@ -45,6 +45,7 @@ import ro.upt.tahoapp.data.local.RoomEventRepository
 import ro.upt.tahoapp.R
 import ro.upt.tahoapp.data.SprintStore
 import ro.upt.tahoapp.data.VehicleMark
+import ro.upt.tahoapp.domain.context.GpsStallDetector
 import ro.upt.tahoapp.domain.context.PlaceKinds
 import ro.upt.tahoapp.domain.context.PlaceMatcher
 import ro.upt.tahoapp.domain.context.PlaceRef
@@ -115,6 +116,8 @@ class TrackingService : Service() {
     private var parkingEnteredAt = 0L
     private var parkingPrompted = false
     private val sprintAuto = SprintAuto()
+    /** GPS-ul blocat (docs/12 §4.2): anunta soferul sa reporneasca telefonul. */
+    private val gpsStall = GpsStallDetector()
 
     /** Intervalul aplicat in acest moment; 0 inainte de prima cerere. */
     private var appliedIntervalMs = 0L
@@ -398,6 +401,9 @@ class TrackingService : Service() {
 
     private suspend fun handleLocation(location: Location) {
         val accuracy = if (location.hasAccuracy()) location.accuracy else Float.MAX_VALUE
+        trackerLock.withLock {
+            gpsStall.onFix(System.currentTimeMillis(), location.latitude, location.longitude, accuracy.toDouble())
+        }
         if (accuracy > MAX_STORED_ACCURACY_METERS) return
 
         val time = System.currentTimeMillis()
@@ -509,6 +515,7 @@ class TrackingService : Service() {
             val now = System.currentTimeMillis()
             prefs.serviceHeartbeat = now
             trackerLock.withLock { tracker.onTick(now) }.forEach { applyTransition(it) }
+            if (trackerLock.withLock { gpsStall.check(now) }) contextNotifier.warnGpsStalled()
             trackerLock.withLock { tracker.takeMotoStart() }?.let { start ->
                 contextNotifier.askMoto(start, prefs.motoNames)
             }

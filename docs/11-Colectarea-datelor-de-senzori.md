@@ -207,3 +207,17 @@ Criteriul de oprire din §5 (două tipuri de vehicul, două poziții ale telefon
 3. Completarea golurilor de GPS din senzori, după ce se lămurește cauza golurilor.
 4. Motocicleta recunoscută automat din giroscop și exclusă din condusul pentru tahograf.
 
+### 6.7. Primele înregistrări brute (28–29.12.2026)
+
+Zece înregistrări de 30 s – 17 min, la **500 Hz** pe ambii senzori (telefonul: Samsung S22+, cu permisiunea de frecvență mare). Spectrogramele sunt în `tahoapp_downloads/spectrograme/`.
+
+| Înregistrare | Ce se vede |
+|---|---|
+| Camion la ralanti | linii nete la **27,5 Hz** și armonicele 55, 82, 110 Hz: aprinderile unui motor cu 6 cilindri la ~550 rpm (27,5 Hz = rpm/60 × 3) |
+| Ralanti cu agregatul frigorific pornit | aceleași linii plus vârfuri la 133 și 216 Hz — compresorul |
+| Camion gol / încărcat, cap tractor, autostradă | liniile motorului se văd mai slab, urcând și coborând cu turația (55–130 Hz); peste ele, zgomotul de rulare |
+| Hornet 600, telefonul în buzunar | curbe de armonici care urcă și coboară repede, 80–200 Hz: turația motorului în 4 cilindri (2 aprinderi pe rotație), până la ~6.000 rpm; la final, telefonul pus în camion arată ralantiul la 27 Hz, apoi ralantiul ridicat la ~50 Hz |
+| Muzică cu bass | vârfuri fără legătură cu motorul (13, 33, 66, 133 Hz) — o sursă de confuzie de reținut |
+
+**Concluzie:** motorul pornit, cu vehiculul pe loc, se recunoaște sigur după linia de 25–30 Hz și armonicele ei, mai precis decât după rotația medie; turația se poate urmări din spectru. Detectarea în aplicație ar cere analiza spectrului pe telefon (o transformată Fourier pe secundă), nu salvarea datelor brute.
+

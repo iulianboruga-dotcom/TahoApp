@@ -67,7 +67,28 @@ class ContextNotifier(private val context: Context) {
         manager.notify(TRUCK_ID, n)
     }
 
+    /** GPS-ul pare blocat: nicio pozitie precisa de 10 minute, desi telefonul se deplaseaza. */
+    fun warnGpsStalled() {
+        val pending = PendingIntent.getActivity(
+            context, REQUEST_GPS, Intent(context, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val text = "De 10 minute nu mai vine nicio pozitie precisa, desi te deplasezi. " +
+            "Reporneste telefonul (sau opreste si porneste Locatia) — altfel condusul nu se mai inregistreaza."
+        val n = NotificationCompat.Builder(context, TahoApplication.WARNING_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_truck)
+            .setContentTitle("GPS-ul pare blocat")
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentIntent(pending)
+            .setAutoCancel(true)
+            .build()
+        manager.notify(GPS_ID, n)
+    }
+
     companion object {
+        const val GPS_ID = 2003
+        private const val REQUEST_GPS = 500
         const val MOTO_ID = 2001
         const val TRUCK_ID = 2002
         private const val REQUEST_MOTO = 300
