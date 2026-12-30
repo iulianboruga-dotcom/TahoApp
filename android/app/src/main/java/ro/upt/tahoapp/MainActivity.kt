@@ -1,6 +1,7 @@
 package ro.upt.tahoapp
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -27,6 +28,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        handleIntent(intent)
         setContent {
             MaterialTheme {
                 val viewModel: MainViewModel = viewModel()
@@ -37,6 +39,19 @@ class MainActivity : ComponentActivity() {
             }
         }
         requestPermissions()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIntent(intent)
+    }
+
+    /** Notificarea „ai ajuns la camion” deschide dialogul cu matricula si kilometrii. */
+    private fun handleIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_TRUCK_PROMPT, false) == true) {
+            intent.removeExtra(EXTRA_TRUCK_PROMPT)
+            truckPrompt.value = true
+        }
     }
 
     private fun requestPermissions() {
@@ -73,4 +88,11 @@ class MainActivity : ComponentActivity() {
 
     private fun hasPermission(permission: String) =
         ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+
+    companion object {
+        const val EXTRA_TRUCK_PROMPT = "truckPrompt"
+
+        /** Cerere in asteptare de a deschide dialogul camionului; interfata o preia si o sterge. */
+        val truckPrompt = kotlinx.coroutines.flow.MutableStateFlow(false)
+    }
 }

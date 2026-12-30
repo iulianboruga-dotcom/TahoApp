@@ -17,6 +17,7 @@ import kotlinx.coroutines.launch
 import ro.upt.tahoapp.data.AppDatabase
 import ro.upt.tahoapp.data.Place
 import ro.upt.tahoapp.data.SprintStore
+import ro.upt.tahoapp.data.VehicleMark
 import ro.upt.tahoapp.data.local.AppPreferences
 import ro.upt.tahoapp.data.local.DeviceId
 import ro.upt.tahoapp.data.local.EventFactory
@@ -44,6 +45,12 @@ import ro.upt.tahoapp.tracking.TrackingService
 import java.io.File
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import ro.upt.tahoapp.domain.context.DayTimeline
+import ro.upt.tahoapp.domain.context.PlaceRef
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -136,7 +143,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val isCharging: StateFlow<Boolean> = TrackingService.isCharging
 
     /** Meniurile aplicatiei. */
-    enum class Tab { TAHOGRAF, LOCURI, SPRINT, SENZORI, SETARI }
+    enum class Tab { TAHOGRAF, ZIUA, LOCURI, SPRINT, SENZORI, SETARI }
 
     private val _tab = MutableStateFlow(Tab.TAHOGRAF)
     val tab: StateFlow<Tab> = _tab
@@ -237,6 +244,110 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 _gpxExporting.value = false
             }
         }
+    }
+
+    // ------------------------------------------------------------ ziua
+
+    /** O zi povestita: segmentele si totalurile pe stari (milisecunde). */
+    data class DayView(
+        val date: LocalDate,
+        val segments: List<DayTimeline.Segment>,
+        val totals: Map<DriverStatus, Long>,
+        val motoMs: Long,
+        val truckKm: Double
+    )
+
+    private val _selectedDay = MutableStateFlow(LocalDate.now())
+    val selectedDay: StateFlow<LocalDate> = _selectedDay
+
+    private val _day = MutableStateFlow<DayView?>(null)
+    val day: StateFlow<DayView?> = _day
+
+    private val _dayLoading = MutableStateFlow(false)
+    val dayLoading: StateFlow<Boolean> = _dayLoading
+
+    fun selectDay(date: LocalDate) {
+        _selectedDay.value = date
+        loadDay()
+    }
+
+    /** Reface ziua aleasa din datele salvate (pozitii, rotatie, locuri, vehicule, jurnal). */
+    fun loadDay() {
+        val date = _selectedDay.value
+        _dayLoading.value = true
+        viewModelScope.launch {
+            try {
+                val zone = ZoneId.systemDefault()
+                val from = date.atStartOfDay(zone).toInstant().toEpochMilli()
+                val to = date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+                val now = Instant.now()
+                val points = db.locationPointDao().between(from, to).map {
+                    DayTimeline.Point(it.timeUtc, it.latitude, it.longitude, it.speedKmh, it.accuracyMeters.toDouble())
+                }
+                val rotation = db.sensorSecondDao().between(from, to).mapNotNull { r ->
+                    val x = r.gxRms; val y = r.gyRms; val z = r.gzRms
+                    if (r.gyroSamples <= 0 || x == null || y == null || z == null) null
+                    else DayTimeline.Rotation(r.timeUtc, Math.sqrt(x * x + y * y + z * z))
+                }
+                val places = db.placeDao().getAll().map { PlaceRef(it.name, it.kind, it.latitude, it.longitude) }
+                val marks = db.vehicleMarkDao().between(from - DayTimeline.TRUCK_MARK_MAX_AGE_MS, to).map {
+                    DayTimeline.Mark(
+                        it.timeUtc,
+                        if (it.kind == VehicleMark.MOTO) DayTimeline.VehicleKind.MOTO else DayTimeline.VehicleKind.TRUCK,
+                        it.label, it.odometerKm
+                    )
+                }
+                val activities = ActivityProjector.project(events.since(Instant.ofEpochMilli(from).minus(java.time.Duration.ofDays(3))), now)
+                val periods = activities.map {
+                    DayTimeline.Period(it.start.toEpochMilli(), (it.end ?: now).toEpochMilli(), it.status)
+                }
+                val segments = withContext(Dispatchers.Default) {
+                    DayTimeline.build(from, minOf(to, now.toEpochMilli() + 60_000), points, rotation, places, marks, periods)
+                }
+                val totals = mutableMapOf<DriverStatus, Long>()
+                for (p in periods) {
+                    val ov = minOf(p.end, to) - maxOf(p.start, from)
+                    if (ov > 0) totals[p.status] = (totals[p.status] ?: 0L) + ov
+                }
+                val trips = segments.filterIsInstance<DayTimeline.Trip>()
+                _day.value = DayView(
+                    date = date,
+                    segments = segments,
+                    totals = totals,
+                    motoMs = trips.filter { it.vehicle == DayTimeline.VehicleKind.MOTO }.sumOf { it.end - it.start },
+                    truckKm = trips.filter { it.vehicle != DayTimeline.VehicleKind.MOTO }.sumOf { it.distanceKm }
+                )
+            } catch (e: Exception) {
+                _message.value = "Ziua nu s-a putut incarca: ${e.message}"
+            } finally {
+                _dayLoading.value = false
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ vehicule si 0–100 permanent
+
+    private val _motos = MutableStateFlow(listOf(prefs.moto1Name to prefs.moto1Plate, prefs.moto2Name to prefs.moto2Plate))
+    /** Cele doua motociclete: nume si matricula. */
+    val motos: StateFlow<List<Pair<String, String>>> = _motos
+
+    fun setMoto(index: Int, name: String, plate: String) {
+        if (index == 0) { prefs.moto1Name = name; prefs.moto1Plate = plate } else { prefs.moto2Name = name; prefs.moto2Plate = plate }
+        _motos.value = listOf(prefs.moto1Name to prefs.moto1Plate, prefs.moto2Name to prefs.moto2Plate)
+    }
+
+    private val _sprintAuto = MutableStateFlow(prefs.sprintAuto)
+    val sprintAuto: StateFlow<Boolean> = _sprintAuto
+
+    fun setSprintAuto(on: Boolean) {
+        prefs.sprintAuto = on
+        _sprintAuto.value = on
+        _message.value = if (on) "0–100 pornit: se salveaza fiecare accelerare si franare" else "0–100 oprit"
+    }
+
+    /** Istoricul se reincarca dupa fiecare cursa salvata de serviciu. */
+    fun reloadSprints() {
+        viewModelScope.launch { _sprints.value = sprintStore.load() }
     }
 
     // ------------------------------------------------------------ sprint
@@ -433,8 +544,41 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _dialog.value = null
     }
 
+    // ------------------------------------------------------------ vehicule
+
+    /**
+     * Notificarea „ai ajuns la camion” a fost atinsa: cu tura pornita se cer doar
+     * matricula si kilometrii; fara tura, se porneste tura (ca la introducerea cartelei).
+     */
+    fun openTruckPrompt() {
+        _tab.value = Tab.TAHOGRAF
+        _dialog.value = if (TrackingService.isRunning.value) Dialog.TruckArrival else Dialog.ShiftStart
+    }
+
+    /** Camionul luat acum: matricula si kilometrajul, pentru meniul Ziua. */
+    fun recordTruck(plate: String, odometerKm: Int) {
+        viewModelScope.launch {
+            db.vehicleMarkDao().insert(
+                VehicleMark(
+                    timeUtc = System.currentTimeMillis(), kind = VehicleMark.TRUCK,
+                    label = plate, odometerKm = odometerKm.takeIf { it > 0 }
+                )
+            )
+            prefs.lastPlate = plate
+            if (odometerKm > 0) prefs.lastOdometer = odometerKm
+            _dialog.value = null
+            _message.value = "Camion $plate" + if (odometerKm > 0) " · $odometerKm km" else ""
+        }
+    }
+
     private fun doStartShift(plate: String, odometerKm: Int) {
         viewModelScope.launch {
+            db.vehicleMarkDao().insert(
+                VehicleMark(
+                    timeUtc = System.currentTimeMillis(), kind = VehicleMark.TRUCK,
+                    label = plate, odometerKm = odometerKm.takeIf { it > 0 }
+                )
+            )
             events.append(
                 factory.shiftStarted(
                     driverId = prefs.driverName.ifBlank { "sofer" },
@@ -507,7 +651,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Dialogul care poate fi deschis peste ecranul principal. */
-    enum class Dialog { History, ShiftStart, ShiftEnd, ManualEntry }
+    enum class Dialog { History, ShiftStart, ShiftEnd, ManualEntry, TruckArrival }
 
     private companion object {
         /** Cat de departe in urma se cauta intervale necompletate. */

@@ -4,6 +4,8 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Looper
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -43,6 +45,7 @@ import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import ro.upt.tahoapp.data.Place
+import ro.upt.tahoapp.domain.context.PlaceKinds
 import ro.upt.tahoapp.export.PlacesKml
 import java.time.Instant
 import java.time.ZoneId
@@ -58,7 +61,8 @@ private data class Fix(
     val speedKmh: Double
 )
 
-private val KINDS = listOf("PARCARE" to "Parcare", "DEPOZIT" to "Depozit", "ALTUL" to "Altul")
+/** Tipurile de loc; „Acasa” si „Parcare camion” pornesc regulile din docs/10 §12. */
+private val KINDS = PlaceKinds.ALL.map { it to PlaceKinds.label(it) }
 
 private fun kindLabel(kind: String) = KINDS.firstOrNull { it.first == kind }?.second ?: kind
 
@@ -287,7 +291,10 @@ private fun PlaceDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 8.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(top = 8.dp).horizontalScroll(rememberScrollState())
+                ) {
                     KINDS.forEach { (k, label) ->
                         FilterChip(selected = kind == k, onClick = { kind = k }, label = { Text(label) })
                     }

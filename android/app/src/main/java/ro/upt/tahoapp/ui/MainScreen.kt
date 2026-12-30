@@ -1,5 +1,6 @@
 package ro.upt.tahoapp.ui
 
+import ro.upt.tahoapp.MainActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -18,7 +19,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Place
-import androidx.compose.material.icons.filled.Sensors
+import androidx.compose.material.icons.filled.Today
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Timer
@@ -105,6 +106,15 @@ fun MainScreen(
     val message by viewModel.message.collectAsState()
     val snackbar = remember { SnackbarHostState() }
 
+    // Notificarea „ai ajuns la camion” a fost atinsa.
+    val truckPrompt by MainActivity.truckPrompt.collectAsState()
+    LaunchedEffect(truckPrompt) {
+        if (truckPrompt) {
+            MainActivity.truckPrompt.value = false
+            viewModel.openTruckPrompt()
+        }
+    }
+
     LaunchedEffect(message) {
         message?.let {
             snackbar.showSnackbar(it)
@@ -123,6 +133,12 @@ fun MainScreen(
                     label = { Text("Tahograf") }
                 )
                 NavigationBarItem(
+                    selected = tab == MainViewModel.Tab.ZIUA,
+                    onClick = { viewModel.selectTab(MainViewModel.Tab.ZIUA) },
+                    icon = { Icon(Icons.Filled.Today, contentDescription = null) },
+                    label = { Text("Ziua") }
+                )
+                NavigationBarItem(
                     selected = tab == MainViewModel.Tab.LOCURI,
                     onClick = { viewModel.selectTab(MainViewModel.Tab.LOCURI) },
                     icon = { Icon(Icons.Filled.Place, contentDescription = null) },
@@ -133,12 +149,6 @@ fun MainScreen(
                     onClick = { viewModel.selectTab(MainViewModel.Tab.SPRINT) },
                     icon = { Icon(Icons.Filled.Timer, contentDescription = null) },
                     label = { Text("Sprint") }
-                )
-                NavigationBarItem(
-                    selected = tab == MainViewModel.Tab.SENZORI,
-                    onClick = { viewModel.selectTab(MainViewModel.Tab.SENZORI) },
-                    icon = { Icon(Icons.Filled.Sensors, contentDescription = null) },
-                    label = { Text("Senzori") }
                 )
                 NavigationBarItem(
                     selected = tab == MainViewModel.Tab.SETARI,
@@ -153,6 +163,7 @@ fun MainScreen(
             when (tab) {
                 MainViewModel.Tab.TAHOGRAF -> TachographScreen(viewModel, onRequestPermissions)
                 MainViewModel.Tab.LOCURI -> PlacesScreen(viewModel)
+                MainViewModel.Tab.ZIUA -> DayScreen(viewModel)
                 MainViewModel.Tab.SPRINT -> SprintScreen(viewModel)
                 MainViewModel.Tab.SENZORI -> LiveSensorsScreen(viewModel)
                 MainViewModel.Tab.SETARI -> SettingsScreen(viewModel)
@@ -303,6 +314,15 @@ private fun TachographScreen(
             initialOdometer = viewModel.lastOdometer,
             onStart = { plate, km -> viewModel.startShift(plate, km) },
             onCancel = { viewModel.dismissDialog() }
+        )
+
+        MainViewModel.Dialog.TruckArrival -> ShiftStartDialog(
+            initialPlate = viewModel.lastPlate,
+            initialOdometer = viewModel.lastOdometer,
+            onStart = { plate, km -> viewModel.recordTruck(plate, km) },
+            onCancel = { viewModel.dismissDialog() },
+            title = "Ai ajuns la camion",
+            confirmLabel = "Salveaza"
         )
 
         MainViewModel.Dialog.ManualEntry -> entryGap?.let { gap ->

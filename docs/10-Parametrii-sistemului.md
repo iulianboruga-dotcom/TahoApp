@@ -386,3 +386,29 @@ Cronometru de performanță, ca în aplicațiile dedicate. Se alege vehiculul (`
 ### Senzori — citirile în timp real
 
 GPS (viteză, precizie, altitudine, direcție, poziții pe secundă, **sateliți folosiți / văzuți** și **puterea semnalului** celor mai buni 4, în dB-Hz), accelerometru și giroscop (valori pe axe, mărime, grafic pe ultimele 20 s), bateria (nivel, **temperatură**, încărcare), starea detectată și starea monitorizării. Sateliții și semnalul ajută la golurile de GPS din cabină: semnal slab la toți sateliții înseamnă acoperire sau bruiaj; niciun satelit, GPS oprit de telefon.
+
+---
+
+## 12. Funcții bazate pe loc și pe vehicul
+
+Locurile salvate au acum patru tipuri: **Acasă**, **Parcare camion**, **Depozit**, **Altul**. Raza în care o poziție e „la loc”: **150 m** (200 m în meniul Ziua). Regulile folosesc numai poziții cu precizie sub 50 m.
+
+| Regulă | Ce face | Parametri |
+|---|---|---|
+| **Acasă e pauză** | un minut cu o poziție în raza locului Acasă nu poate fi condus; la sosire (după 1 min în rază) starea trece o singură dată pe repaus — o alegere manuală ulterioară e respectată; tura rămâne deschisă | `MinuteTracker.onAtHome`, `CONTEXT_DWELL_MS` = 60 s |
+| **Motocicleta nu e tahograf** | un minut în mișcare în care a zecea percentilă a rotației pe secundă trece de **0,06 rad/s** (~3,4 °/s) e motocicletă: nu se pune condus; prima cursă după 10 min fără motocicletă aduce notificarea „Pe motocicletă” cu câte un buton pentru fiecare motocicletă din Setări | `MOTO_P10_RAD_S`, `MOTO_BREAK_MS`; validat pe 21–27.12: 0 din 1.056 de minute de camion confundate, 281 din 307 minute de motocicletă recunoscute |
+| **La camion** | la intrarea în parcarea camionului (după 1 min în rază), venind cu motocicleta (ultimul minut de moto cu cel mult 20 min înainte), notificarea „Ai ajuns la camion” deschide matricula și kilometrajul; cu tura oprită, pornește tura | cel mult o dată la 6 ore |
+| **0–100 permanent** | cu comutatorul din ecranul Sprint pornit, serviciul rulează continuu un cronometru de accelerație și unul de frânare pe pozițiile lui; se salvează accelerările care trec de 30 km/h și frânările 100–0 complete, cu vehiculul recunoscut; acasă nu se măsoară | `SprintAuto` |
+
+Alegerile de vehicul (motocicleta apăsată în notificare, camionul cu matricula și km) se salvează în tabelul `vehicle_marks` (schema **7**, migrarea 6→7 adaugă tabelul) — nu în jurnalul tahografului.
+
+### Meniul Ziua
+
+Ziua aleasă (zilele săptămânii, cu săgeți pentru săptămâna anterioară) se reconstruiește la cerere din poziții, rotația pe secundă, locurile salvate, alegerile de vehicul și jurnal (`DayTimeline`):
+
+- fiecare minut e *în mișcare* (centrul pozițiilor se mută ≥ 60 m/min, sau ≥ 30 m/min cu viteză peste 10 km/h), *pe loc* sau *fără semnal*; giroscopul nemișcat bate GPS-ul;
+- opririle sub 3 min rămân în cursă, „mișcările” sub 2 min sau sub 200 m sunt zgomot, golurile de semnal peste 10 min apar ca atare;
+- o cursă e **Moto** dacă majoritatea minutelor ei sunt de motocicletă, altfel **Camion**; eticheta vine din alegerea de vehicul (motocicleta apăsată cu cel mult 15 min înainte; camionul din ultima alegere din ultimele 18 h);
+- o oprire primește numele locului salvat cel mai apropiat și activitățile din jurnal din acel interval.
+
+Pe datele din 21–24.12, ziua iese ca: *Acasă → Moto → Almacén Central → Camion → … → Almacén Central → Moto → Acasă*, cu opririle de la încărcare și descărcare ca locuri nesalvate (se pot salva din meniul Locuri).

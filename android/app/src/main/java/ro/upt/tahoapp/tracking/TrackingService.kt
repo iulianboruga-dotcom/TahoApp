@@ -42,7 +42,15 @@ import ro.upt.tahoapp.data.local.AppPreferences
 import ro.upt.tahoapp.data.local.DeviceId
 import ro.upt.tahoapp.data.local.EventFactory
 import ro.upt.tahoapp.data.local.RoomEventRepository
+import ro.upt.tahoapp.R
+import ro.upt.tahoapp.data.SprintStore
+import ro.upt.tahoapp.data.VehicleMark
+import ro.upt.tahoapp.domain.context.PlaceKinds
+import ro.upt.tahoapp.domain.context.PlaceMatcher
+import ro.upt.tahoapp.domain.context.PlaceRef
+import ro.upt.tahoapp.domain.context.SprintAuto
 import ro.upt.tahoapp.domain.detection.MinuteTracker
+import ro.upt.tahoapp.export.SprintCsv
 import ro.upt.tahoapp.domain.sensors.SensorSecond
 import ro.upt.tahoapp.domain.gps.BatteryPolicy
 import ro.upt.tahoapp.domain.gps.GpsMode
@@ -94,6 +102,20 @@ class TrackingService : Service() {
     private var carriedOver = CarriedOverHours.NONE
     private var lastLocation: Location? = null
 
+    // ---------------------------------------------------------- context (docs/10 §12)
+    private lateinit var contextNotifier: ContextNotifier
+    private lateinit var sprintStore: SprintStore
+
+    /** Locurile salvate, tinute la zi din baza de date. */
+    @Volatile private var places: List<PlaceRef> = emptyList()
+    private var wasHome = false
+    private var homeEnteredAt = 0L
+    private var homeRestApplied = false
+    private var wasParking = false
+    private var parkingEnteredAt = 0L
+    private var parkingPrompted = false
+    private val sprintAuto = SprintAuto()
+
     /** Intervalul aplicat in acest moment; 0 inainte de prima cerere. */
     private var appliedIntervalMs = 0L
 
@@ -137,6 +159,8 @@ class TrackingService : Service() {
         factory = EventFactory(DeviceId.get(this))
         prefs = AppPreferences(this)
         notifications = NotificationScheduler(this)
+        contextNotifier = ContextNotifier(this)
+        sprintStore = SprintStore(this)
         client = LocationServices.getFusedLocationProviderClient(this)
 
         // Inregistrarea intoarce imediat ultima stare cunoscuta a bateriei.
@@ -192,6 +216,12 @@ class TrackingService : Service() {
 
         scope.launch {
             for (location in samples) handleLocation(location)
+        }
+
+        scope.launch {
+            db.placeDao().observeAll().collect { list ->
+                places = list.map { PlaceRef(it.name, it.kind, it.latitude, it.longitude) }
+            }
         }
 
         scope.launch {
@@ -393,9 +423,76 @@ class TrackingService : Service() {
 
             // Toate pozitiile ajung la detectare; cele imprecise le filtreaza ea.
             // Deciziile se iau minut cu minut, la tact, nu la fiecare pozitie.
+            val home = accuracy <= CONTEXT_ACCURACY_METERS &&
+                PlaceMatcher.isAt(PlaceKinds.HOME, location.latitude, location.longitude, places)
             trackerLock.withLock {
                 tracker.onSample(time, location.latitude, location.longitude, speedKmh, accuracy.toDouble())
+                if (home) tracker.onAtHome(time)
             }
+            onContext(time, location, home, speedKmh, accuracy.toDouble())
+        }
+    }
+
+    /**
+     * Regulile bazate pe loc si pe vehicul:
+     *
+     * - **acasa e pauza** — la sosirea acasa (dupa un minut in raza), starea trece
+     *   pe repaus o singura data; o alegere manuala ulterioara e respectata;
+     * - **la camion** — la intrarea in parcarea camionului, venind cu motocicleta,
+     *   se intreaba matricula si kilometrii (cel mult o data la 6 ore);
+     * - **0–100 permanent** — daca e pornit, fiecare accelerare si franare se salveaza
+     *   (nu acasa, unde saltul GPS ar da curse false).
+     */
+    private suspend fun onContext(time: Long, location: Location, home: Boolean, speedKmh: Double, accuracy: Double) {
+        // ---- acasa
+        if (home && !wasHome) { homeEnteredAt = time; homeRestApplied = false }
+        wasHome = home
+        if (home && !homeRestApplied && time - homeEnteredAt >= CONTEXT_DWELL_MS) {
+            homeRestApplied = true
+            if (_currentStatus.value != DriverStatus.REST) {
+                val since = _statusSince.value?.toEpochMilli() ?: 0L
+                val at = Instant.ofEpochMilli(maxOf(homeEnteredAt, since + 1))
+                events.append(factory.statusChanged(DriverStatus.REST, at, ActivitySource.GPS))
+                applyState(DriverStatus.REST, at)
+                updateNotification()
+            }
+        }
+
+        // ---- parcarea camionului
+        val parking = accuracy <= CONTEXT_ACCURACY_METERS &&
+            PlaceMatcher.isAt(PlaceKinds.TRUCK_PARKING, location.latitude, location.longitude, places)
+        if (parking && !wasParking) { parkingEnteredAt = time; parkingPrompted = false }
+        wasParking = parking
+        if (parking && !parkingPrompted && time - parkingEnteredAt >= CONTEXT_DWELL_MS) {
+            parkingPrompted = true
+            val lastMoto = trackerLock.withLock { tracker.lastMotoMinute }
+            val cameByMoto = lastMoto != null && time - lastMoto <= ARRIVAL_BY_MOTO_MS
+            if (cameByMoto && time - prefs.lastTruckPromptUtc >= TRUCK_PROMPT_GAP_MS) {
+                prefs.lastTruckPromptUtc = time
+                contextNotifier.askTruck()
+            }
+        }
+
+        // ---- 0–100 permanent
+        if (!prefs.sprintAuto) return
+        if (home) { sprintAuto.reset(); return }
+        val results = sprintAuto.onSpeed(time, speedKmh, accuracy)
+        if (results.isEmpty()) return
+        val vehicle = currentVehicleLabel(time)
+        results.forEach { r ->
+            runCatching { sprintStore.add(SprintCsv.Record(vehicle, r)) }
+        }
+        _sprintSaved.value = time
+    }
+
+    /** Vehiculul de acum, pentru istoricul curselor: motocicleta aleasa sau camionul. */
+    private suspend fun currentVehicleLabel(time: Long): String {
+        val lastMoto = trackerLock.withLock { tracker.lastMotoMinute }
+        val dao = db.vehicleMarkDao()
+        return if (lastMoto != null && time - lastMoto <= 3 * 60_000L) {
+            dao.latest(VehicleMark.MOTO)?.takeIf { time - it.timeUtc <= 2 * 3_600_000L }?.label ?: "Moto"
+        } else {
+            dao.latest(VehicleMark.TRUCK)?.label ?: prefs.lastPlate.ifBlank { "Camion" }
         }
     }
 
@@ -412,6 +509,9 @@ class TrackingService : Service() {
             val now = System.currentTimeMillis()
             prefs.serviceHeartbeat = now
             trackerLock.withLock { tracker.onTick(now) }.forEach { applyTransition(it) }
+            trackerLock.withLock { tracker.takeMotoStart() }?.let { start ->
+                contextNotifier.askMoto(start, prefs.motoNames)
+            }
             updateNotification()
             evaluateWarnings()
         }
@@ -484,7 +584,7 @@ class TrackingService : Service() {
         return NotificationCompat.Builder(this, TahoApplication.CHANNEL_ID)
             .setContentTitle(title)
             .setContentText(text)
-            .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+            .setSmallIcon(R.drawable.ic_stat_truck)
             .setContentIntent(pendingIntent)
             .setOngoing(true)
             .setSilent(true)
@@ -496,6 +596,22 @@ class TrackingService : Service() {
 
         /** Ritmul evaluarii independente de esantioane. */
         private const val TICK_INTERVAL_MS = 30_000L
+
+        /** Precizia minima pentru regulile de loc (acasa, parcare). */
+        private const val CONTEXT_ACCURACY_METERS = 50.0
+
+        /** Cat trebuie sa stai in raza unui loc ca sa se considere sosire. */
+        private const val CONTEXT_DWELL_MS = 60_000L
+
+        /** Sosirea la camion conteaza ca venita cu motocicleta daca ultimul minut de moto e atat de recent. */
+        private const val ARRIVAL_BY_MOTO_MS = 20 * 60_000L
+
+        /** Cel mult o intrebare „ai ajuns la camion?” la atatea ore. */
+        private const val TRUCK_PROMPT_GAP_MS = 6 * 3_600_000L
+
+        private val _sprintSaved = MutableStateFlow(0L)
+        /** Momentul ultimei curse salvate de modul 0–100 permanent; interfata reincarca istoricul. */
+        val sprintSaved: StateFlow<Long> = _sprintSaved
 
         /** Peste aceasta eroare, pozitia nu se salveaza deloc. */
         private const val MAX_STORED_ACCURACY_METERS = 50f

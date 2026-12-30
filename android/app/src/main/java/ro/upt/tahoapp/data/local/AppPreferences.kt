@@ -104,6 +104,33 @@ class AppPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_SENSOR_GYRO, false)
         set(value) = prefs.edit().putBoolean(KEY_SENSOR_GYRO, value).apply()
 
+    /** Motocicletele, in ordinea butoanelor din notificare: numele (ex. „600”) si matricula. */
+    var moto1Name: String
+        get() = prefs.getString(KEY_MOTO1_NAME, "600") ?: "600"
+        set(value) = prefs.edit().putString(KEY_MOTO1_NAME, value.trim()).apply()
+    var moto1Plate: String
+        get() = prefs.getString(KEY_MOTO1_PLATE, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_MOTO1_PLATE, value.trim().uppercase()).apply()
+    var moto2Name: String
+        get() = prefs.getString(KEY_MOTO2_NAME, "125") ?: "125"
+        set(value) = prefs.edit().putString(KEY_MOTO2_NAME, value.trim()).apply()
+    var moto2Plate: String
+        get() = prefs.getString(KEY_MOTO2_PLATE, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_MOTO2_PLATE, value.trim().uppercase()).apply()
+
+    /** Numele motocicletelor definite (cele cu nume necompletat lipsesc). */
+    val motoNames: List<String> get() = listOf(moto1Name, moto2Name).filter { it.isNotBlank() }
+
+    /** Modul 0–100 permanent: serviciul salveaza fiecare accelerare si franare. */
+    var sprintAuto: Boolean
+        get() = prefs.getBoolean(KEY_SPRINT_AUTO, false)
+        set(value) = prefs.edit().putBoolean(KEY_SPRINT_AUTO, value).apply()
+
+    /** Ultima intrebare „ai ajuns la camion?”, ca sa nu se repete la fiecare intrare in parcare. */
+    var lastTruckPromptUtc: Long
+        get() = prefs.getLong(KEY_TRUCK_PROMPT, 0L)
+        set(value) = prefs.edit().putLong(KEY_TRUCK_PROMPT, value).apply()
+
     /** Intervalul dintre doua puncte in fisierele GPX, in secunde. */
     var gpxIntervalS: Int
         get() = prefs.getInt(KEY_GPX_INTERVAL, GpxFormat.DEFAULT_INTERVAL_S)
@@ -143,5 +170,11 @@ class AppPreferences(context: Context) {
         const val KEY_SENSOR_ACCEL = "sensorAccel"
         const val KEY_SENSOR_GYRO = "sensorGyro"
         const val KEY_GPX_INTERVAL = "gpxIntervalS"
+        const val KEY_MOTO1_NAME = "moto1Name"
+        const val KEY_MOTO1_PLATE = "moto1Plate"
+        const val KEY_MOTO2_NAME = "moto2Name"
+        const val KEY_MOTO2_PLATE = "moto2Plate"
+        const val KEY_SPRINT_AUTO = "sprintAuto"
+        const val KEY_TRUCK_PROMPT = "lastTruckPromptUtc"
     }
 }

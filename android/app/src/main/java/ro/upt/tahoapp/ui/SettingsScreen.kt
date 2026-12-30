@@ -131,6 +131,12 @@ fun SettingsScreen(viewModel: MainViewModel) {
             SwitchRow("Accelerometru", accel) { viewModel.setSensorAccel(it) }
             SwitchRow("Giroscop", gyro) { viewModel.setSensorGyro(it) }
 
+            OutlinedButton(
+                onClick = { viewModel.selectTab(MainViewModel.Tab.SENZORI) },
+                modifier = Modifier.padding(top = 8.dp)
+            ) { Text("Senzori in timp real") }
+
+            VehiclesSection(viewModel)
             RawRecordingSection(viewModel)
             GpxSection(viewModel)
             Spacer(Modifier.height(24.dp))
@@ -242,6 +248,41 @@ private fun RawRecordingSection(viewModel: MainViewModel) {
                 modifier = Modifier.padding(top = 4.dp)
             )
             else -> Unit
+        }
+    }
+}
+
+/**
+ * Motocicletele: numele apar ca butoane in notificarea „Pe motocicleta” si in
+ * meniul Ziua. Matricula e optionala.
+ */
+@Composable
+private fun VehiclesSection(viewModel: MainViewModel) {
+    val motos by viewModel.motos.collectAsState()
+    Section("Motociclete")
+    Text(
+        "Cand aplicatia recunoaste motocicleta (dupa giroscop), intreaba printr-o notificare cu cate " +
+            "un buton pentru fiecare. Drumul cu motocicleta nu se pune pe tahograf.",
+        style = MaterialTheme.typography.bodySmall
+    )
+    motos.forEachIndexed { i, (name, plate) ->
+        var n by remember(i) { mutableStateOf(name) }
+        var p by remember(i) { mutableStateOf(plate) }
+        Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = n,
+                onValueChange = { n = it.take(20); viewModel.setMoto(i, n, p) },
+                label = { Text("Motocicleta ${i + 1}") },
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+            OutlinedTextField(
+                value = p,
+                onValueChange = { p = it.uppercase().take(12); viewModel.setMoto(i, n, p) },
+                label = { Text("Matricula") },
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
         }
     }
 }

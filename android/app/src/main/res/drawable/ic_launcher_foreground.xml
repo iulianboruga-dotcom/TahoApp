@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Camion galben, desen propriu. Zona sigura a pictogramei adaptive: 21–87 din 108. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- micsorat ca sa incapa in masca rotunda a lansatorului (raza ~33 din 54) -->
+    <group android:pivotX="54" android:pivotY="55" android:scaleX="0.84" android:scaleY="0.84">
+    <!-- sasiul -->
+    <path android:fillColor="#37474F" android:pathData="M22,63h64v5h-64z" />
+    <!-- remorca -->
+    <path android:fillColor="#FFC107" android:pathData="M41,33h45v31h-45z" />
+    <path android:fillColor="#FFD54F" android:pathData="M41,33h45v5h-45z" />
+    <!-- cabina -->
+    <path android:fillColor="#FFB300" android:pathData="M23,64V50L29,41H39V64Z" />
+    <!-- parbrizul -->
+    <path android:fillColor="#B3E5FC" android:pathData="M28.5,49.5L32,44.5H36.5V49.5Z" />
+    <!-- rotile -->
+    <path android:fillColor="#263238" android:pathData="M25.5,71a6.5,6.5 0,1 0,13 0a6.5,6.5 0,1 0,-13 0z" />
+    <path android:fillColor="#263238" android:pathData="M50.5,71a6.5,6.5 0,1 0,13 0a6.5,6.5 0,1 0,-13 0z" />
+    <path android:fillColor="#263238" android:pathData="M69.5,71a6.5,6.5 0,1 0,13 0a6.5,6.5 0,1 0,-13 0z" />
+    <path android:fillColor="#B0BEC5" android:pathData="M29.5,71a2.5,2.5 0,1 0,5 0a2.5,2.5 0,1 0,-5 0z" />
+    <path android:fillColor="#B0BEC5" android:pathData="M54.5,71a2.5,2.5 0,1 0,5 0a2.5,2.5 0,1 0,-5 0z" />
+    <path android:fillColor="#B0BEC5" android:pathData="M73.5,71a2.5,2.5 0,1 0,5 0a2.5,2.5 0,1 0,-5 0z" />
+    </group>
+</vector>

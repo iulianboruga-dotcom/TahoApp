@@ -115,7 +115,9 @@ fun ShiftStartDialog(
     initialPlate: String,
     initialOdometer: Int,
     onStart: (plate: String, odometerKm: Int) -> Unit,
-    onCancel: () -> Unit
+    onCancel: () -> Unit,
+    title: String = "Incepe tura",
+    confirmLabel: String = "Porneste"
 ) {
     var plate by remember { mutableStateOf(initialPlate) }
     var odometer by remember { mutableStateOf(if (initialOdometer > 0) initialOdometer.toString() else "") }
@@ -125,7 +127,7 @@ fun ShiftStartDialog(
 
     AlertDialog(
         onDismissRequest = onCancel,
-        title = { Text("Incepe tura") },
+        title = { Text(title) },
         text = {
             Column {
                 OutlinedTextField(
@@ -158,7 +160,7 @@ fun ShiftStartDialog(
             TextButton(
                 enabled = plate.isNotBlank(),
                 onClick = { onStart(plate.trim(), odometerValue ?: 0) }
-            ) { Text("Porneste") }
+            ) { Text(confirmLabel) }
         },
         dismissButton = { TextButton(onClick = onCancel) { Text("Renunta") } }
     )

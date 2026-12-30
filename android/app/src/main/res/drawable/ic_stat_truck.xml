@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Pictograma mica din bara de notificari: silueta alba a camionului. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path android:fillColor="#FFFFFFFF" android:pathData="M9,5h13v10h-13z M1,15V10L3.5,6.5H8V15Z M1,14.5h21v1.5h-21z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M3,18a2,2 0,1 0,4 0a2,2 0,1 0,-4 0z M11,18a2,2 0,1 0,4 0a2,2 0,1 0,-4 0z M17,18a2,2 0,1 0,4 0a2,2 0,1 0,-4 0z" />
+</vector>

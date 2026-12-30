@@ -33,8 +33,8 @@ import ro.upt.tahoapp.data.local.EventEntity
  * dezvoltare.
  */
 @Database(
-    entities = [LocationPoint::class, EventEntity::class, SensorSecondRow::class, Place::class],
-    version = 6,
+    entities = [LocationPoint::class, EventEntity::class, SensorSecondRow::class, Place::class, VehicleMark::class],
+    version = 7,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -47,6 +47,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun sensorSecondDao(): SensorSecondDao
 
     abstract fun placeDao(): PlaceDao
+
+    abstract fun vehicleMarkDao(): VehicleMarkDao
 
     companion object {
 
@@ -93,8 +95,23 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Versiunea 7: alegerile de vehicul (motocicleta, camion cu matricula si km),
+         * pentru meniul Ziua. Un tabel nou, cu indexul pe moment.
+         */
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `vehicle_marks` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `timeUtc` INTEGER NOT NULL, " +
+                        "`kind` TEXT NOT NULL, `label` TEXT NOT NULL, `odometerKm` INTEGER)"
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_vehicle_marks_timeUtc` ON `vehicle_marks` (`timeUtc`)")
+            }
+        }
+
         /** Migrarile aplicate in ordine, de la versiunea instalata la cea curenta. */
-        private val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_4_5, MIGRATION_5_6)
+        private val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
 
         @Volatile
         private var instance: AppDatabase? = null

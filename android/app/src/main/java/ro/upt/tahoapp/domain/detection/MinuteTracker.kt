@@ -44,6 +44,19 @@ import kotlin.math.hypot
  * orice ar spune GPS-ul. Fara date de la giroscop (senzor oprit din setari),
  * decizia ramane numai pe GPS.
  *
+ * ## Motocicleta si acasa
+ *
+ * Doua situatii in care miscarea reala nu e condus pentru tahograf:
+ *
+ * - **motocicleta** — drumul spre si de la lucru. Pe motocicleta (telefonul in
+ *   ghiozdan) rotatia nu scade practic niciodata: a zecea percentila a rotatiei
+ *   pe secundele unui minut trece de [MOTO_P10_RAD_S] (~3,4 °/s). In camion, chiar
+ *   la viraje, cele mai linistite secunde ale minutului raman sub 0,05 rad/s. Pe
+ *   21–27.12.2026: 0 din 1.056 de minute de condus cu camionul clasificate gresit,
+ *   281 din 307 minute de motocicleta recunoscute ([isMoto]);
+ * - **acasa** — un minut cu o pozitie in raza locului „Acasa” nu e condus
+ *   ([onAtHome]); acasa starea e intotdeauna repaus.
+ *
  * Starea consemnata urmeaza minutele: primul minut in miscare deschide
  * condusul de la inceputul lui, primul minut oprit il inchide.
  *
@@ -58,7 +71,8 @@ class MinuteTracker(
     private val maxAccuracyM: Double = MAX_ACCURACY_M,
     private val neighborWindowMs: Long = NEIGHBOR_WINDOW_MS,
     private val graceMs: Long = GRACE_MS,
-    private val stillGyroRadS: Double = STILL_GYRO_RAD_S
+    private val stillGyroRadS: Double = STILL_GYRO_RAD_S,
+    private val motoP10RadS: Double = MOTO_P10_RAD_S
 ) {
 
     data class Transition(val newState: DriverStatus, val atMillis: Long)
@@ -79,6 +93,16 @@ class MinuteTracker(
      * ordinii (vin pe alt fir decat pozitiile), deci lista nu e sortata.
      */
     private val rotation = ArrayDeque<Pair<Long, Double>>()
+
+    /** Momentele pozitiilor primite in raza locului „Acasa”. */
+    private val atHome = ArrayDeque<Long>()
+
+    /** Inceputul ultimului minut decis ca mers cu motocicleta; null daca nu a fost. */
+    var lastMotoMinute: Long? = null
+        private set
+
+    /** Inceputul unei curse cu motocicleta, inca nepreluat de [takeMotoStart]. */
+    private var pendingMotoStart: Long? = null
 
     /** Ultimul minut decis era in miscare. */
     private var previousMoving = false
@@ -107,6 +131,20 @@ class MinuteTracker(
         while (rotation.size > MAX_ROTATION_SECONDS) rotation.removeFirst()
     }
 
+    /** O pozitie primita in raza locului „Acasa”: minutul ei nu poate fi condus. */
+    fun onAtHome(timeMillis: Long) {
+        val decidedUpTo = nextMinute
+        if (decidedUpTo != null && timeMillis < decidedUpTo) return
+        atHome.addLast(timeMillis)
+        while (atHome.size > MAX_ROTATION_SECONDS) atHome.removeFirst()
+    }
+
+    /**
+     * Inceputul unei curse noi cu motocicleta (primul minut de motocicleta dupa
+     * cel putin [MOTO_BREAK_MS] fara), o singura data; apoi null.
+     */
+    fun takeMotoStart(): Long? = pendingMotoStart.also { pendingMotoStart = null }
+
     /**
      * Decide minutele incheiate pana la [nowMillis] si intoarce tranzitiile
      * rezultate, in ordine. Se apeleaza periodic.
@@ -124,11 +162,20 @@ class MinuteTracker(
 
             val (moving, hasData) = classify(m, end, after)
             val still = isStill(m, end)
-            decide(m, moving && !still, hasData, still, result)
+            val moto = moving && isMoto(m, end)
+            val home = atHome.any { it in m until end }
+            if (moto) {
+                val last = lastMotoMinute
+                if (last == null || m - last > MOTO_BREAK_MS) pendingMotoStart = m
+                lastMotoMinute = m
+            }
+            val blocked = still || moto || home
+            decide(m, moving && !blocked, hasData, blocked, result)
 
             nextMinute = end
             while (buffer.isNotEmpty() && buffer.first().t < end - neighborWindowMs) buffer.removeFirst()
             rotation.removeAll { it.first < end }
+            atHome.removeAll { it < end }
         }
         return result
     }
@@ -168,6 +215,16 @@ class MinuteTracker(
             if (g >= stillGyroRadS) active++
         }
         return n >= STILL_MIN_SECONDS && active * 10 <= n
+    }
+
+    /**
+     * Mers cu motocicleta: cel putin [STILL_MIN_SECONDS] secunde cu giroscop, iar a
+     * zecea percentila a rotatiei lor peste [motoP10RadS] — rotatia nu se opreste.
+     */
+    private fun isMoto(start: Long, end: Long): Boolean {
+        val values = rotation.filter { it.first in start until end }.map { it.second }.sorted()
+        if (values.size < STILL_MIN_SECONDS) return false
+        return values[values.size / 10] >= motoP10RadS
     }
 
     private fun decide(minute: Long, moving: Boolean, hasData: Boolean, still: Boolean, out: MutableList<Transition>) {
@@ -231,6 +288,12 @@ class MinuteTracker(
 
         /** Cate secunde cu giroscop trebuie sa aiba minutul ca sa poata fi declarat nemiscat. */
         const val STILL_MIN_SECONDS = 30
+
+        /** Prag pentru motocicleta: a zecea percentila a rotatiei pe minut, 0,06 rad/s. */
+        const val MOTO_P10_RAD_S = 0.06
+
+        /** O pauza de motocicleta mai lunga de atat incepe o cursa noua (si o intrebare noua). */
+        const val MOTO_BREAK_MS = 10 * 60_000L
 
         /** Cel mult 20 de minute de rotatii pastrate in asteptarea deciziei. */
         private const val MAX_ROTATION_SECONDS = 1200

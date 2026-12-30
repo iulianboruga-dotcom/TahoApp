@@ -12,7 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -24,7 +24,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -37,7 +37,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import ro.upt.tahoapp.domain.sprint.LaunchDetector
+import ro.upt.tahoapp.tracking.TrackingService
 import ro.upt.tahoapp.domain.sprint.SprintMode
 import ro.upt.tahoapp.domain.sprint.SprintResult
 import ro.upt.tahoapp.domain.sprint.SprintTimer
@@ -47,7 +47,6 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private val VEHICLES = listOf("600", "125", "Camion", "Altul")
 private val WHEN = DateTimeFormatter.ofPattern("dd.MM HH:mm", Locale.ROOT)
 
 /**
@@ -60,47 +59,12 @@ private val WHEN = DateTimeFormatter.ofPattern("dd.MM HH:mm", Locale.ROOT)
 fun SprintScreen(viewModel: MainViewModel) {
     val live = rememberLiveSensors()
     val history by viewModel.sprints.collectAsState()
-
-    var vehicle by rememberSaveable { mutableStateOf(VEHICLES.first()) }
-    var mode by rememberSaveable { mutableStateOf(SprintMode.ACCELERATION) }
-    var timer by remember { mutableStateOf<SprintTimer?>(null) }
-    var timerState by remember { mutableStateOf<SprintTimer.State?>(null) }
-    var lastResult by remember { mutableStateOf<SprintResult?>(null) }
-    var failure by remember { mutableStateOf<String?>(null) }
-    val detector = remember { LaunchDetector() }
+    val auto by viewModel.sprintAuto.collectAsState()
+    val saved by TrackingService.sprintSaved.collectAsState()
+    val running by TrackingService.isRunning.collectAsState()
 
     BackHandler { viewModel.selectTab(MainViewModel.Tab.TAHOGRAF) }
-
-    DisposableEffect(live) {
-        live.onAccelSample = { t, x, y, z ->
-            val tm = timer
-            if (tm != null && tm.state == SprintTimer.State.Ready) {
-                detector.onAccel(t, x.toDouble(), y.toDouble(), z.toDouble())?.let {
-                    tm.onLaunch(it)
-                    detector.reset()          // o atingere a telefonului nu blocheaza o plecare reala ulterioara
-                }
-            }
-        }
-        live.onLocation = { t, l ->
-            timer?.let { tm ->
-                val before = tm.state
-                tm.onSpeed(t, if (l.hasSpeed()) l.speed * 3.6 else 0.0, if (l.hasAccuracy()) l.accuracy.toDouble() else 99.0)
-                val s = tm.state
-                if (s == SprintTimer.State.Ready && before != SprintTimer.State.Ready) detector.reset()
-                timerState = s
-                when (s) {
-                    is SprintTimer.State.Finished -> {
-                        viewModel.saveSprint(vehicle, s.result)
-                        lastResult = s.result
-                        timer = null
-                    }
-                    is SprintTimer.State.Failed -> { failure = s.reason; timer = null }
-                    else -> Unit
-                }
-            }
-        }
-        onDispose { live.onAccelSample = null; live.onLocation = null }
-    }
+    LaunchedEffect(saved) { if (saved > 0) viewModel.reloadSprints() }
 
     Scaffold(
         topBar = {
@@ -113,7 +77,6 @@ fun SprintScreen(viewModel: MainViewModel) {
         Column(
             Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp).verticalScroll(rememberScrollState())
         ) {
-            // ---------------------------------------------------------- viteza
             val speed = live.location?.takeIf { it.hasSpeed() }?.speed?.times(3.6f) ?: 0f
             Text(
                 String.format(Locale.US, "%.0f", speed),
@@ -126,58 +89,29 @@ fun SprintScreen(viewModel: MainViewModel) {
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 4.dp)
             )
-            if (live.permissionMissing) {
-                Text("Lipseste permisiunea de localizare.", color = MaterialTheme.colorScheme.error)
-            }
 
-            // ---------------------------------------------------------- alegeri
-            val idle = timer == null
-            Row(
-                Modifier.horizontalScroll(rememberScrollState()).padding(top = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                FilterChip(selected = mode == SprintMode.ACCELERATION, enabled = idle,
-                    onClick = { mode = SprintMode.ACCELERATION }, label = { Text("Acceleratie 0–100") })
-                FilterChip(selected = mode == SprintMode.BRAKING, enabled = idle,
-                    onClick = { mode = SprintMode.BRAKING }, label = { Text("Franare 100–0") })
-            }
-            Row(
-                Modifier.horizontalScroll(rememberScrollState()).padding(top = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                VEHICLES.forEach { v ->
-                    FilterChip(selected = vehicle == v, enabled = idle, onClick = { vehicle = v }, label = { Text(v) })
+            Card(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("0–100 permanent", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Cat e pornit, fiecare accelerare de pe loc (0–30, 50, 60, 80, 100 km/h, 100/201/402 m) " +
+                                "si fiecare franare 100–0 se salveaza singure, si cu aplicatia inchisa, cu vehiculul " +
+                                "recunoscut. Acasa nu se masoara.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        if (auto && !running) {
+                            Text(
+                                "Monitorizarea e oprita: masuratorile pornesc odata cu tura.",
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                    Switch(checked = auto, onCheckedChange = { viewModel.setSprintAuto(it) })
                 }
             }
 
-            // ---------------------------------------------------------- comanda
-            Text(
-                statusText(timer, timerState, mode),
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(top = 12.dp)
-            )
-            failure?.takeIf { timer == null }?.let {
-                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-            }
-            if (timer == null) {
-                Button(
-                    onClick = {
-                        failure = null
-                        detector.reset()
-                        timer = SprintTimer(mode).also { timerState = it.state }
-                    },
-                    modifier = Modifier.padding(top = 8.dp).fillMaxWidth()
-                ) { Text("Pregatit") }
-            } else {
-                OutlinedButton(
-                    onClick = { timer = null; timerState = null },
-                    modifier = Modifier.padding(top = 8.dp).fillMaxWidth()
-                ) { Text("Anuleaza") }
-            }
-
-            lastResult?.let { ResultCard(it, vehicle) }
-
-            // ---------------------------------------------------------- istoric
             HorizontalDivider(Modifier.padding(top = 16.dp, bottom = 8.dp))
             Text("Istoric", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             if (history.isEmpty()) {

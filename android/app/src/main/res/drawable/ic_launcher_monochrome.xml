@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- micsorat ca sa incapa in masca rotunda a lansatorului (raza ~33 din 54) -->
+    <group android:pivotX="54" android:pivotY="55" android:scaleX="0.84" android:scaleY="0.84">
+    <path android:fillColor="#FFFFFFFF" android:pathData="M22,63h64v5h-64z M41,33h45v31h-45z M23,64V50L29,41H39V64Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M25.5,71a6.5,6.5 0,1 0,13 0a6.5,6.5 0,1 0,-13 0z M50.5,71a6.5,6.5 0,1 0,13 0a6.5,6.5 0,1 0,-13 0z M69.5,71a6.5,6.5 0,1 0,13 0a6.5,6.5 0,1 0,-13 0z" />
+    </group>
+</vector>

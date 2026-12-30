@@ -29,13 +29,24 @@ class TahoApplication : Application() {
             enableVibration(true)
         }
 
+        // Intrebarile despre vehicul: motocicleta aleasa, sosirea la camion.
+        val context = NotificationChannel(
+            CONTEXT_CHANNEL_ID,
+            "Vehicul si locuri",
+            NotificationManager.IMPORTANCE_DEFAULT
+        ).apply {
+            description = "Pe ce motocicleta esti, sosirea la camion"
+        }
+
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(channel)
         manager.createNotificationChannel(warnings)
+        manager.createNotificationChannel(context)
     }
 
     companion object {
         const val CHANNEL_ID = "tracking"
         const val WARNING_CHANNEL_ID = "warnings"
+        const val CONTEXT_CHANNEL_ID = "context"
     }
 }

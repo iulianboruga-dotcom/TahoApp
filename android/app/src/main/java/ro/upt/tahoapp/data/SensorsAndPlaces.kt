@@ -52,7 +52,7 @@ interface SensorSecondDao {
 data class Place(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
-    /** `PARCARE`, `DEPOZIT` sau `ALTUL`. */
+    /** `ACASA`, `PARCARE` (parcarea camionului), `DEPOZIT` sau `ALTUL` — vezi `PlaceKinds`. */
     val kind: String,
     val latitude: Double,
     val longitude: Double,

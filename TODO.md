@@ -25,7 +25,7 @@ Rotația în jurul verticalei plus vibrația, netezite pe 5 minute, au recuperat
 
 Trei coloane în plus (media accelerației pe fiecare axă). Accelerația înainte/înapoi devine exactă — acum se reconstruiește cu semnul pierdut pe o axă.
 
-### [ ] G4 — Motocicleta exclusă din condusul pentru tahograf
+### [x] G4 — Motocicleta exclusă din condusul pentru tahograf (docs/10 §12)
 
 Giroscopul separă sigur motocicleta de camion (10–15 °/s față de 1–4). Drumul spre lucru cu motocicleta nu e condus în sensul regulamentului; acum se numără, dacă tura e pornită.
 
@@ -37,7 +37,9 @@ Camion la ralanti, autostradă, 125, 600 — pentru spectru, turația motorului,
 
 ## Funcționalități
 
-### [?] S1 — Funcții „smart” bazate pe locurile salvate
+### [~] S1 — Funcții „smart” bazate pe locurile salvate
+
+**Făcut (docs/10 §12):** acasă = pauză, motocicleta recunoscută și întrebată, întrebarea la camion, meniul Ziua. **Rămas:**
 
 Parcarea camionului, depozitele: predicția dacă șoferul e încă la lucru, pornirea și oprirea turei sugerate la parcare; activitatea la opriri **sugerată, nu decisă** (depozit + ușă trântită + motor oprit → „Muncă?”; ralanti la rampă → „Disponibilitate?”), confirmată de șofer. **De discutat înainte de orice implementare.**
 

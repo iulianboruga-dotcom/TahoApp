@@ -1,0 +1,253 @@
+package ro.upt.tahoapp.domain.context
+
+import ro.upt.tahoapp.domain.detection.MinuteTracker
+import ro.upt.tahoapp.domain.model.DriverStatus
+
+/**
+ * Ziua povestita: unde ai stat, cu ce te-ai deplasat, de unde pana unde.
+ *
+ * ```
+ * 06:40–06:50  Moto 600 · Acasa → Almacen Central · 8,2 km
+ * 06:52–07:30  Almacen Central · Munca 30 min, Disponibil 8 min
+ * 07:30–08:05  Camion 3959MRH · Almacen Central → Fabrica · 31 km
+ * ```
+ *
+ * Se construieste la cerere, din datele deja salvate — pozitiile, rotatia pe
+ * secunda, locurile salvate, alegerile de vehicul si perioadele din jurnal —,
+ * deci nu adauga nimic in jurnalul tahografului.
+ *
+ * Fiecare minut al zilei este **in miscare**, **pe loc** sau **fara semnal**:
+ *
+ * - in miscare: centrul pozitiilor lui se muta cel putin [MOVE_M_PER_MIN] pana la
+ *   minutul urmator cu pozitii, sau [SLOW_M_PER_MIN] cu o viteza raportata peste
+ *   [SLOW_SPEED_KMH];
+ * - vehiculul minutului: motocicleta daca rotatia nu scade niciodata (aceeasi
+ *   regula ca in [MinuteTracker]), altfel camion; necunoscut fara giroscop.
+ *
+ * Opririle mai scurte de [MIN_STAY_MIN] minute (semafoare, manevre) raman in
+ * cursa; „miscarile” mai scurte de [MIN_TRIP_MIN] minute intre doua opriri sunt
+ * zgomot GPS. Golurile de semnal mai lungi de [MIN_GAP_MIN] minute apar ca atare.
+ */
+object DayTimeline {
+
+    data class Point(val t: Long, val lat: Double, val lon: Double, val speedKmh: Double, val accuracyM: Double)
+    data class Rotation(val t: Long, val radS: Double)
+    data class Mark(val t: Long, val kind: VehicleKind, val label: String, val odometerKm: Int?)
+    data class Period(val start: Long, val end: Long, val status: DriverStatus)
+
+    enum class VehicleKind { MOTO, TRUCK, UNKNOWN }
+
+    sealed interface Segment {
+        val start: Long
+        val end: Long
+    }
+
+    data class Stay(
+        override val start: Long,
+        override val end: Long,
+        val place: PlaceRef?,
+        val lat: Double,
+        val lon: Double,
+        /** Milisecunde petrecute in fiecare stare, din jurnal. */
+        val activity: Map<DriverStatus, Long>
+    ) : Segment
+
+    data class Trip(
+        override val start: Long,
+        override val end: Long,
+        val vehicle: VehicleKind,
+        val label: String?,
+        val odometerKm: Int?,
+        val from: PlaceRef?,
+        val to: PlaceRef?,
+        val distanceKm: Double,
+        val maxSpeedKmh: Double
+    ) : Segment
+
+    data class NoSignal(override val start: Long, override val end: Long) : Segment
+
+    const val MOVE_M_PER_MIN = 60.0
+    const val SLOW_M_PER_MIN = 30.0
+    const val SLOW_SPEED_KMH = 10.0
+    const val MIN_STAY_MIN = 3
+    const val MIN_TRIP_MIN = 2
+    const val MIN_GAP_MIN = 10
+    /** O „cursa” mai scurta de 200 m e zgomot GPS sau mutarea in aceeasi curte. */
+    const val MIN_TRIP_KM = 0.2
+    const val MAX_ACCURACY_M = 50.0
+    const val PLACE_RADIUS_M = 200.0
+    /** O alegere de motocicleta conteaza pentru cursa care incepe cel mult atat dupa ea. */
+    const val MOTO_MARK_LEAD_MS = 15 * 60_000L
+    /** Matricula camionului e luata din ultima alegere din urma cu cel mult atat. */
+    const val TRUCK_MARK_MAX_AGE_MS = 18 * 3_600_000L
+
+    private const val MIN = 60_000L
+    private enum class S { MOVING, STILL, NODATA }
+
+    fun build(
+        dayStart: Long,
+        dayEnd: Long,
+        points: List<Point>,
+        rotation: List<Rotation>,
+        places: List<PlaceRef>,
+        marks: List<Mark>,
+        periods: List<Period>
+    ): List<Segment> {
+        val n = ((dayEnd - dayStart) / MIN).toInt()
+        if (n <= 0) return emptyList()
+        val good = points.filter { it.accuracyM <= MAX_ACCURACY_M && it.t in dayStart until dayEnd }.sortedBy { it.t }
+        if (good.isEmpty()) return emptyList()
+
+        // ------------------------------------------------ centrul si viteza pe minut
+        val sumLat = DoubleArray(n); val sumLon = DoubleArray(n); val cnt = IntArray(n); val vmax = DoubleArray(n)
+        for (p in good) {
+            val i = ((p.t - dayStart) / MIN).toInt()
+            sumLat[i] += p.lat; sumLon[i] += p.lon; cnt[i]++
+            if (p.accuracyM <= 25.0) vmax[i] = maxOf(vmax[i], p.speedKmh)
+        }
+        fun lat(i: Int) = sumLat[i] / cnt[i]
+        fun lon(i: Int) = sumLon[i] / cnt[i]
+
+        val state = Array(n) { S.NODATA }
+        val withData = (0 until n).filter { cnt[it] > 0 }
+        for ((k, i) in withData.withIndex()) {
+            val j = withData.getOrNull(k + 1)
+            val prev = withData.getOrNull(k - 1)
+            val (a, b) = when {
+                j != null && j - i <= 3 -> i to j
+                prev != null && i - prev <= 3 -> prev to i
+                else -> null to null
+            }
+            state[i] = if (a == null || b == null) S.STILL else {
+                val perMin = PlaceMatcher.distanceM(lat(a), lon(a), lat(b), lon(b)) / (b - a)
+                if (perMin >= MOVE_M_PER_MIN || (vmax[i] >= SLOW_SPEED_KMH && perMin >= SLOW_M_PER_MIN)) S.MOVING else S.STILL
+            }
+        }
+
+        // ------------------------------------------------ vehiculul pe minut
+        val rot = Array(n) { ArrayList<Double>(0) }
+        for (r in rotation) if (r.t in dayStart until dayEnd) rot[((r.t - dayStart) / MIN).toInt()].add(r.radS)
+        val kind = Array(n) { i ->
+            val v = rot[i]
+            if (v.size < MinuteTracker.STILL_MIN_SECONDS) VehicleKind.UNKNOWN
+            else if (v.sorted()[v.size / 10] >= MinuteTracker.MOTO_P10_RAD_S) VehicleKind.MOTO
+            else VehicleKind.TRUCK
+        }
+
+        // Giroscopul nemiscat bate GPS-ul: un salt de pozitie cu telefonul pe masa nu e o cursa.
+        for (k in 0 until n) {
+            val v = rot[k]
+            if (state[k] == S.MOVING && v.size >= MinuteTracker.STILL_MIN_SECONDS &&
+                v.count { it >= MinuteTracker.STILL_GYRO_RAD_S } * 10 <= v.size
+            ) state[k] = S.STILL
+        }
+
+        // ------------------------------------------------ netezirea
+        val first = withData.first(); val last = withData.last()
+        fillShort(state, first, last, S.NODATA, MIN_GAP_MIN)
+        fillShort(state, first, last, S.STILL, MIN_STAY_MIN, onlyBetween = S.MOVING)
+        fillShort(state, first, last, S.MOVING, MIN_TRIP_MIN, onlyBetween = S.STILL)
+
+        // ------------------------------------------------ segmentele
+        val runs = mutableListOf<Triple<S, Int, Int>>() // stare, primul minut, dupa ultimul
+        var i = first
+        while (i <= last) {
+            var j = i
+            while (j <= last && state[j] == state[i]) j++
+            runs += Triple(state[i], i, j)
+            i = j
+        }
+
+        val out = mutableListOf<Segment>()
+        for ((s, a, b) in runs) {
+            val t0 = dayStart + a * MIN
+            val t1 = dayStart + b * MIN
+            out += when (s) {
+                S.NODATA -> NoSignal(t0, t1)
+                S.STILL -> stay(t0, t1, good, places, periods)
+                S.MOVING -> trip(t0, t1, a, b, kind, good, marks)
+            }
+        }
+        // Cursele de sub [MIN_TRIP_KM] sunt zgomot: devin opriri, iar opririle vecine se unesc.
+        val merged = mutableListOf<Segment>()
+        for (seg in out) {
+            val asStay = if (seg is Trip && seg.distanceKm < MIN_TRIP_KM) stay(seg.start, seg.end, good, places, periods) else seg
+            val prev = merged.lastOrNull()
+            if (asStay is Stay && prev is Stay) {
+                merged[merged.lastIndex] = stay(prev.start, asStay.end, good, places, periods)
+            } else merged += asStay
+        }
+        // De unde si pana unde: locul opririi dinainte si al celei de dupa.
+        return merged.mapIndexed { k, seg ->
+            if (seg !is Trip) seg else seg.copy(
+                from = (merged.getOrNull(k - 1) as? Stay)?.place,
+                to = (merged.getOrNull(k + 1) as? Stay)?.place
+            )
+        }
+    }
+
+    /**
+     * Inlocuieste serii de stare [target] mai scurte de [maxLen] minute cu starea
+     * vecina — cu conditia, daca e data, ca ambii vecini sa fie [onlyBetween].
+     */
+    private fun fillShort(state: Array<S>, first: Int, last: Int, target: S, maxLen: Int, onlyBetween: S? = null) {
+        var i = first
+        while (i <= last) {
+            if (state[i] != target) { i++; continue }
+            var j = i
+            while (j <= last && state[j] == target) j++
+            val before = if (i > first) state[i - 1] else null
+            val after = if (j <= last) state[j] else null
+            val ok = j - i < maxLen && before != null && after != null &&
+                (onlyBetween == null || (before == onlyBetween && after == onlyBetween))
+            if (ok) {
+                val fill = if (onlyBetween != null) onlyBetween else before!!
+                for (k in i until j) state[k] = fill
+            }
+            i = j
+        }
+    }
+
+    private fun stay(t0: Long, t1: Long, pts: List<Point>, places: List<PlaceRef>, periods: List<Period>): Stay {
+        val inside = pts.filter { it.t in t0 until t1 }
+        val lat = inside.map { it.lat }.sorted().let { if (it.isEmpty()) 0.0 else it[it.size / 2] }
+        val lon = inside.map { it.lon }.sorted().let { if (it.isEmpty()) 0.0 else it[it.size / 2] }
+        val place = if (inside.isEmpty()) null else PlaceMatcher.nearest(lat, lon, places, PLACE_RADIUS_M)
+        val activity = mutableMapOf<DriverStatus, Long>()
+        for (p in periods) {
+            val ov = minOf(p.end, t1) - maxOf(p.start, t0)
+            if (ov > 0) activity[p.status] = (activity[p.status] ?: 0L) + ov
+        }
+        return Stay(t0, t1, place, lat, lon, activity)
+    }
+
+    private fun trip(t0: Long, t1: Long, a: Int, b: Int, kind: Array<VehicleKind>, pts: List<Point>, marks: List<Mark>): Trip {
+        val known = (a until b).map { kind[it] }.filter { it != VehicleKind.UNKNOWN }
+        val moto = known.count { it == VehicleKind.MOTO }
+        val vehicle = when {
+            known.isEmpty() -> VehicleKind.UNKNOWN
+            moto * 2 >= known.size -> VehicleKind.MOTO
+            else -> VehicleKind.TRUCK
+        }
+        val mark = when (vehicle) {
+            VehicleKind.MOTO -> marks.filter { it.kind == VehicleKind.MOTO && it.t in (t0 - MOTO_MARK_LEAD_MS) until t1 }.maxByOrNull { it.t }
+            VehicleKind.TRUCK -> marks.filter { it.kind == VehicleKind.TRUCK && it.t <= t1 && t1 - it.t <= TRUCK_MARK_MAX_AGE_MS }.maxByOrNull { it.t }
+            VehicleKind.UNKNOWN -> null
+        }
+        val inside = pts.filter { it.t in t0 until t1 && it.accuracyM <= 25.0 }
+        var dist = 0.0
+        for (k in 1 until inside.size) {
+            val p = inside[k - 1]; val q = inside[k]
+            val d = PlaceMatcher.distanceM(p.lat, p.lon, q.lat, q.lon)
+            val dt = (q.t - p.t) / 1000.0
+            if (dt > 0 && d / dt < 70.0) dist += d          // sub 250 km/h; altfel e un salt GPS
+        }
+        return Trip(
+            start = t0, end = t1, vehicle = vehicle,
+            label = mark?.label, odometerKm = mark?.odometerKm,
+            from = null, to = null,
+            distanceKm = dist / 1000.0,
+            maxSpeedKmh = inside.maxOfOrNull { it.speedKmh } ?: 0.0
+        )
+    }
+}

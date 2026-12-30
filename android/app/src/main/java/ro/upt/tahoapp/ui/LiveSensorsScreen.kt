@@ -51,7 +51,7 @@ import kotlin.math.sqrt
 @Composable
 fun LiveSensorsScreen(viewModel: MainViewModel) {
     val live = rememberLiveSensors()
-    BackHandler { viewModel.selectTab(MainViewModel.Tab.TAHOGRAF) }
+    BackHandler { viewModel.selectTab(MainViewModel.Tab.SETARI) }
     val context = LocalContext.current
     val status by TrackingService.currentStatus.collectAsState()
     val running by TrackingService.isRunning.collectAsState()
