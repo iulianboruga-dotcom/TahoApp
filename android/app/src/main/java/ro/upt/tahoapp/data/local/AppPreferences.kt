@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import ro.upt.tahoapp.domain.gps.BatteryPolicy
 import ro.upt.tahoapp.domain.gps.GpsMode
+import ro.upt.tahoapp.domain.model.DriverStatus
 import ro.upt.tahoapp.export.GpxFormat
 
 /**
@@ -64,9 +65,13 @@ class AppPreferences(context: Context) {
         get() = GpsMode.fromName(prefs.getString(KEY_GPS_MODE, null))
         set(value) = prefs.edit().putString(KEY_GPS_MODE, value.name).apply()
 
-    /** Intervalul configurat al unui mod, in milisecunde. */
+    /**
+     * Intervalul unui mod, in milisecunde. Numai Custom se alege din setari;
+     * celelalte moduri au intervalul lor fix.
+     */
     fun intervalMs(mode: GpsMode): Long =
-        GpsMode.clampInterval(prefs.getLong(KEY_INTERVAL_PREFIX + mode.name, mode.defaultIntervalMs))
+        if (mode != GpsMode.CUSTOM) mode.defaultIntervalMs
+        else GpsMode.clampInterval(prefs.getLong(KEY_INTERVAL_PREFIX + mode.name, mode.defaultIntervalMs))
 
     fun setIntervalMs(mode: GpsMode, ms: Long) {
         prefs.edit().putLong(KEY_INTERVAL_PREFIX + mode.name, GpsMode.clampInterval(ms)).apply()
@@ -118,6 +123,30 @@ class AppPreferences(context: Context) {
         get() = prefs.getString(KEY_MOTO2_PLATE, "") ?: ""
         set(value) = prefs.edit().putString(KEY_MOTO2_PLATE, value.trim().uppercase()).apply()
 
+    /** Camionul 1 si masina 1: nume si matricula (vezi [motoNames] pentru motociclete). */
+    var truck1Name: String
+        get() = prefs.getString(KEY_TRUCK1_NAME, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_TRUCK1_NAME, value.trim()).apply()
+    var truck1Plate: String
+        get() = prefs.getString(KEY_TRUCK1_PLATE, null) ?: lastPlate
+        set(value) = prefs.edit().putString(KEY_TRUCK1_PLATE, value.trim().uppercase()).apply()
+    var car1Name: String
+        get() = prefs.getString(KEY_CAR1_NAME, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_CAR1_NAME, value.trim()).apply()
+    var car1Plate: String
+        get() = prefs.getString(KEY_CAR1_PLATE, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_CAR1_PLATE, value.trim().uppercase()).apply()
+
+    /**
+     * Starea in care se trece cand nu se mai detecteaza mers. Implicit
+     * disponibilitate; se poate alege pauza sau alta munca.
+     */
+    var afterDrivingStatus: DriverStatus
+        get() = prefs.getString(KEY_AFTER_DRIVING, null)
+            ?.let { n -> DriverStatus.entries.firstOrNull { it.name == n } }
+            ?.takeIf { it != DriverStatus.DRIVING } ?: DriverStatus.AVAILABILITY
+        set(value) = prefs.edit().putString(KEY_AFTER_DRIVING, value.name).apply()
+
     /** Numele motocicletelor definite (cele cu nume necompletat lipsesc). */
     val motoNames: List<String> get() = listOf(moto1Name, moto2Name).filter { it.isNotBlank() }
 
@@ -144,6 +173,7 @@ class AppPreferences(context: Context) {
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (key == KEY_GPS_MODE || key == KEY_BATTERY_THRESHOLD ||
                 key == KEY_SENSOR_ACCEL || key == KEY_SENSOR_GYRO ||
+                key == KEY_SPRINT_AUTO || key == KEY_AFTER_DRIVING ||
                 key?.startsWith(KEY_INTERVAL_PREFIX) == true
             ) callback()
         }
@@ -175,6 +205,11 @@ class AppPreferences(context: Context) {
         const val KEY_MOTO2_NAME = "moto2Name"
         const val KEY_MOTO2_PLATE = "moto2Plate"
         const val KEY_SPRINT_AUTO = "sprintAuto"
+        const val KEY_TRUCK1_NAME = "truck1Name"
+        const val KEY_TRUCK1_PLATE = "truck1Plate"
+        const val KEY_CAR1_NAME = "car1Name"
+        const val KEY_CAR1_PLATE = "car1Plate"
+        const val KEY_AFTER_DRIVING = "afterDrivingStatus"
         const val KEY_TRUCK_PROMPT = "lastTruckPromptUtc"
     }
 }

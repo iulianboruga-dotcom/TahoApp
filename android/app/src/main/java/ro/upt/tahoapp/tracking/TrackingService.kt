@@ -186,9 +186,11 @@ class TrackingService : Service() {
         if (started) return START_STICKY
         started = true
 
+        tracker.stopStatus = prefs.afterDrivingStatus
         settingsListener = prefs.onGpsSettingsChanged {
             applyGpsSettings()
             applySensors()
+            tracker.stopStatus = prefs.afterDrivingStatus
         }
         sensors = SensorCollector(this) { second ->
             rotationOf(second)?.let { g ->
@@ -369,12 +371,14 @@ class TrackingService : Service() {
         if (decision.lowBatteryLatched != prefs.batteryLowLatched) {
             prefs.batteryLowLatched = decision.lowBatteryLatched
         }
-        _effectiveMode.value = decision.effective
+        // Cu 0–100 pornit, mereu Maxim: la 2–5 s intre pozitii timpii n-ar mai insemna nimic.
+        val effective = if (prefs.sprintAuto) GpsMode.MAXIM else decision.effective
+        _effectiveMode.value = effective
         _batteryPct.value = batteryPct
         _charging.value = charging
 
         if (!started) return
-        val interval = prefs.intervalMs(decision.effective)
+        val interval = prefs.intervalMs(effective)
         if (interval != appliedIntervalMs) startLocationUpdates(interval)
     }
 

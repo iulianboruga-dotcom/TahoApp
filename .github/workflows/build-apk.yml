@@ -64,18 +64,25 @@ jobs:
       - name: Redenumeste APK-ul
         run: cp android/app/build/outputs/apk/debug/app-debug.apk TahoApp.apk
 
-      - name: Publica APK-ul in sectiunea Releases
+      # Fiecare build devine o versiune proprie in Releases (v0.2.N), marcata „Latest”.
+      # Linkul fix .../releases/latest/download/TahoApp.apk duce mereu la cea mai noua.
+      - name: Publica versiunea in Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: latest
-          name: Ultima versiune
+          tag_name: v0.2.${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          name: TahoApp 0.2.${{ github.run_number }}
+          make_latest: true
           body: |
-            APK-ul cel mai recent, compilat automat din branch-ul main.
+            **Descarcare:** TahoApp.apk, mai jos, la Assets.
+
+            ${{ github.event.head_commit.message }}
 
             Versiunea 0.2.${{ github.run_number }} · commit ${{ github.sha }}
 
-            Se instaleaza peste versiunea existenta, fara dezinstalare.
-            Datele raman pe telefon.
+            Se instaleaza peste versiunea existenta, fara dezinstalare; datele raman pe telefon.
+            Cerinte: Android 8.0 sau mai nou. La instalare, Google Play Protect poate avertiza
+            ca aplicatia nu provine din Magazinul Play: „Mai multe detalii” → „Instaleaza oricum”.
           files: TahoApp.apk
 
       - name: Ataseaza APK-ul la rularea curenta

@@ -82,6 +82,16 @@ class MinuteTracker(
     var state: DriverStatus = initialState
         private set
 
+    /**
+     * Starea in care se trece cand nu se mai detecteaza mers (setarea „Dupa
+     * oprire”). Implicit in aplicatie: disponibilitate — la o oprire scurta
+     * soferul e de obicei la descarcare sau asteapta, nu in pauza. Acasa ramane
+     * oricum repaus (vezi `TrackingService`).
+     */
+    @Volatile
+    var stopStatus: DriverStatus = DriverStatus.REST
+        set(value) { field = if (value == DriverStatus.DRIVING) DriverStatus.REST else value }
+
     /** Pozitiile valide, in ordine cronologica. */
     private val buffer = ArrayDeque<Sample>()
 
@@ -246,8 +256,8 @@ class MinuteTracker(
             state = DriverStatus.DRIVING
             out += Transition(DriverStatus.DRIVING, minute)
         } else if (!moving && state == DriverStatus.DRIVING) {
-            state = DriverStatus.REST
-            out += Transition(DriverStatus.REST, minute)
+            state = stopStatus
+            out += Transition(stopStatus, minute)
         }
     }
 

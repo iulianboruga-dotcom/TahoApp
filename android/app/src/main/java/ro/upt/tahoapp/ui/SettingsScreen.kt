@@ -1,5 +1,6 @@
 package ro.upt.tahoapp.ui
 
+import ro.upt.tahoapp.domain.model.DriverStatus
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -47,7 +48,8 @@ import ro.upt.tahoapp.tracking.RawRecorder
 import java.util.Locale
 
 /**
- * Setarile aplicatiei: modul GPS, intervalul fiecarui mod, pragul bateriei.
+ * Setarile aplicatiei: modul GPS (intervalul doar pentru Custom), ce se pune dupa oprire,
+ * pragul bateriei, senzorii, vehiculele.
  *
  * Toate se salveaza imediat; serviciul le observa si reface cererea de pozitii
  * fara sa trebuiasca oprit.
@@ -64,6 +66,7 @@ fun SettingsScreen(viewModel: MainViewModel) {
     val isRunning by viewModel.isRunning.collectAsState()
     val accel by viewModel.sensorAccel.collectAsState()
     val gyro by viewModel.sensorGyro.collectAsState()
+    val sprintAuto by viewModel.sprintAuto.collectAsState()
 
     // Inapoi, din Setari, duce la meniul Tahograf.
     BackHandler { viewModel.selectTab(MainViewModel.Tab.TAHOGRAF) }
@@ -82,7 +85,8 @@ fun SettingsScreen(viewModel: MainViewModel) {
         ) {
             Section("Mod GPS")
             Text(
-                "Cat de des se cere pozitia. Se schimba numai de aici sau de pe ecranul principal.",
+                "Cat de des se cere pozitia. Se schimba numai de aici sau de pe ecranul principal. " +
+                    "Cu 0–100 pornit (meniul Sprint) se lucreaza mereu pe Maxim.",
                 style = MaterialTheme.typography.bodySmall
             )
             GpsMode.entries.forEach { m ->
@@ -91,15 +95,14 @@ fun SettingsScreen(viewModel: MainViewModel) {
                     Text("${m.label} — ${describe(intervals[m] ?: m.defaultIntervalMs)}")
                 }
             }
-
-            Section("Intervale")
-            Text(
-                "Secunde intre doua pozitii, pentru fiecare mod. Intre 1 si 600.",
-                style = MaterialTheme.typography.bodySmall
-            )
-            GpsMode.entries.forEach { m ->
-                IntervalField(m, intervals[m] ?: m.defaultIntervalMs) { ms -> viewModel.setInterval(m, ms) }
+            if (mode == GpsMode.CUSTOM) {
+                IntervalField(GpsMode.CUSTOM, intervals[GpsMode.CUSTOM] ?: GpsMode.CUSTOM.defaultIntervalMs) { ms ->
+                    viewModel.setInterval(GpsMode.CUSTOM, ms)
+                }
+                Text("Intre 1 si 600 de secunde.", style = MaterialTheme.typography.bodySmall)
             }
+
+            AfterDrivingSection(viewModel)
 
             Section("Baterie")
             ThresholdField(threshold) { viewModel.setBatteryThreshold(it) }
@@ -117,7 +120,9 @@ fun SettingsScreen(viewModel: MainViewModel) {
             )
             Text(
                 if (isRunning) "Mod aplicat: ${effective?.label ?: "-"}" +
-                    if (effective != null && effective != mode) " (din cauza bateriei)" else ""
+                    if (effective != null && effective != mode) {
+                        if (sprintAuto && effective == GpsMode.MAXIM) " (0–100 pornit)" else " (din cauza bateriei)"
+                    } else ""
                 else "Monitorizarea este oprita"
             )
 
@@ -253,38 +258,69 @@ private fun RawRecordingSection(viewModel: MainViewModel) {
 }
 
 /**
- * Motocicletele: numele apar ca butoane in notificarea „Pe motocicleta” si in
- * meniul Ziua. Matricula e optionala.
+ * Ce se pune pe tahograf cand nu se mai detecteaza mers. Implicit
+ * disponibilitate: la o oprire scurta (descarcare, asteptare) soferul nu e in
+ * pauza. Acasa e intotdeauna repaus, indiferent de alegere.
+ */
+@Composable
+private fun AfterDrivingSection(viewModel: MainViewModel) {
+    val current by viewModel.afterDriving.collectAsState()
+    Section("Dupa oprire")
+    Text(
+        "Ce se pune cand nu se mai detecteaza mers. Acasa e mereu pauza. Se poate corecta oricand manual.",
+        style = MaterialTheme.typography.bodySmall
+    )
+    listOf(
+        DriverStatus.AVAILABILITY to "Timp la dispozitie (implicit)",
+        DriverStatus.REST to "Pauza",
+        DriverStatus.WORK to "Alta munca"
+    ).forEach { (st, label) ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            RadioButton(selected = current == st, onClick = { viewModel.setAfterDriving(st) })
+            Text(label)
+        }
+    }
+}
+
+/**
+ * Vehiculele: Motocicleta 1 si 2 (butoane in notificarea „Pe motocicleta”),
+ * Camion 1, Masina 1. Vehiculul fiecarei curse se deduce, cu un scor, si se
+ * confirma din „Confirma vehiculele” sau atingand cursa in Istoric.
  */
 @Composable
 private fun VehiclesSection(viewModel: MainViewModel) {
-    val motos by viewModel.motos.collectAsState()
-    Section("Motociclete")
+    val vehicles by viewModel.vehicles.collectAsState()
+    Section("Vehicule")
     Text(
-        "Cand aplicatia recunoaste motocicleta (dupa giroscop), intreaba printr-o notificare cu cate " +
-            "un buton pentru fiecare. Drumul cu motocicleta nu se pune pe tahograf.",
+        "Aplicatia deduce vehiculul fiecarei curse (motocicleta dupa giroscop; camion sau masina dupa viteza " +
+            "si locuri) si arata cat de sigura e. Confirmi cand vrei, de exemplu seara. " +
+            "Drumul cu motocicleta sau masina nu se pune pe tahograf.",
         style = MaterialTheme.typography.bodySmall
     )
-    motos.forEachIndexed { i, (name, plate) ->
-        var n by remember(i) { mutableStateOf(name) }
-        var p by remember(i) { mutableStateOf(plate) }
+    vehicles.forEach { v ->
+        var n by remember(v.key) { mutableStateOf(v.name) }
+        var p by remember(v.key) { mutableStateOf(v.plate) }
         Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
                 value = n,
-                onValueChange = { n = it.take(20); viewModel.setMoto(i, n, p) },
-                label = { Text("Motocicleta ${i + 1}") },
+                onValueChange = { n = it.take(20); viewModel.setVehicle(v.key, n, p) },
+                label = { Text(v.title) },
                 singleLine = true,
                 modifier = Modifier.weight(1f)
             )
             OutlinedTextField(
                 value = p,
-                onValueChange = { p = it.uppercase().take(12); viewModel.setMoto(i, n, p) },
+                onValueChange = { p = it.uppercase().take(12); viewModel.setVehicle(v.key, n, p) },
                 label = { Text("Matricula") },
                 singleLine = true,
                 modifier = Modifier.weight(1f)
             )
         }
     }
+    Button(
+        onClick = { viewModel.selectTab(MainViewModel.Tab.VEHICULE) },
+        modifier = Modifier.padding(top = 8.dp)
+    ) { Text("Confirma vehiculele curselor") }
 }
 
 /** Fisiere GPX cu traseele zilnice, pentru gpx.studio, Google Earth, Komoot. */

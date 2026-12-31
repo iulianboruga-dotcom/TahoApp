@@ -147,8 +147,26 @@ class ContinuousDrivingAnalyzerTest {
     }
 
     @Test
-    fun `disponibilitatea nu constituie pauza`() {
+    fun `disponibilitatea constituie pauza, ca la tahograf`() {
         val t = timeline().drive(240).add(DriverStatus.AVAILABILITY, 50).drive(20)
+
+        val result = ContinuousDrivingAnalyzer.analyze(t.activities, t.now)
+
+        assertEquals(Duration.ofMinutes(20), result.accumulated)
+    }
+
+    @Test
+    fun `disponibilitate urmata de repaus face o singura pauza`() {
+        val t = timeline().drive(240).add(DriverStatus.AVAILABILITY, 20).rest(25).drive(20)
+
+        val result = ContinuousDrivingAnalyzer.analyze(t.activities, t.now)
+
+        assertEquals(Duration.ofMinutes(20), result.accumulated)
+    }
+
+    @Test
+    fun `disponibilitate sub 15 minute nu conteaza`() {
+        val t = timeline().drive(240).add(DriverStatus.AVAILABILITY, 10).drive(20)
 
         val result = ContinuousDrivingAnalyzer.analyze(t.activities, t.now)
 

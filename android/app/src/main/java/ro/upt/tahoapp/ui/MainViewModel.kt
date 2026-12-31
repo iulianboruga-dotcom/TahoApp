@@ -132,6 +132,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val gpsMode: StateFlow<GpsMode> = _gpsMode
 
     private val _intervals = MutableStateFlow(GpsMode.entries.associateWith { prefs.intervalMs(it) })
+    /** Intervalul fiecarui mod; numai Custom se poate schimba. */
     val intervals: StateFlow<Map<GpsMode, Long>> = _intervals
 
     private val _batteryThreshold = MutableStateFlow(prefs.batteryThresholdPct)
@@ -143,7 +144,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val isCharging: StateFlow<Boolean> = TrackingService.isCharging
 
     /** Meniurile aplicatiei. */
-    enum class Tab { TAHOGRAF, ZIUA, LOCURI, SPRINT, SENZORI, SETARI }
+    enum class Tab { TAHOGRAF, ISTORIC, LOCURI, SPRINT, SENZORI, VEHICULE, SETARI }
 
     private val _tab = MutableStateFlow(Tab.TAHOGRAF)
     val tab: StateFlow<Tab> = _tab
@@ -246,16 +247,33 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    // ------------------------------------------------------------ ziua
+    // ------------------------------------------------------------ istoric
 
-    /** O zi povestita: segmentele si totalurile pe stari (milisecunde). */
+    /**
+     * O zi povestita.
+     *
+     * @param work de la sosirea la camion pana la plecarea spre casa ([DayTimeline.workSpan])
+     * @param restFrom inceputul real al opririi cu care incepe ziua (de obicei aseara), daca se stie
+     * @param restUntil sfarsitul real al opririi cu care se termina ziua (de obicei maine dimineata);
+     *   null daca dureaza inca sau nu se stie
+     */
     data class DayView(
         val date: LocalDate,
         val segments: List<DayTimeline.Segment>,
-        val totals: Map<DriverStatus, Long>,
+        val work: Pair<Long, Long>?,
+        val drivingMs: Long,
         val motoMs: Long,
-        val truckKm: Double
-    )
+        val motoKm: Double,
+        val truckKm: Double,
+        val restFrom: Long?,
+        val restUntil: Long?,
+        val isToday: Boolean
+        // Munca si disponibilitatea nu se afiseaza: fara tahograf aplicatia nu le
+        // poate deosebi (vezi docs/10 §12). Raman calculabile din jurnal:
+        // val totals: Map<DriverStatus, Long>
+    ) {
+        val workMs: Long? get() = work?.let { it.second - it.first }
+    }
 
     private val _selectedDay = MutableStateFlow(LocalDate.now())
     val selectedDay: StateFlow<LocalDate> = _selectedDay
@@ -266,57 +284,37 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _dayLoading = MutableStateFlow(false)
     val dayLoading: StateFlow<Boolean> = _dayLoading
 
+    /** Zilele trecute nu se mai schimba: se calculeaza o singura data (pana la o confirmare). */
+    private val dayCache = java.util.concurrent.ConcurrentHashMap<LocalDate, DayView>()
+
+    private val _simpleView = MutableStateFlow(false)
+    /** Varianta simplificata: doar cat ai stat la lucru, pe fiecare zi a saptamanii. */
+    val simpleView: StateFlow<Boolean> = _simpleView
+
+    private val _weekWork = MutableStateFlow<Map<LocalDate, DayView>>(emptyMap())
+    val weekWork: StateFlow<Map<LocalDate, DayView>> = _weekWork
+
+    private val _weekLoading = MutableStateFlow(false)
+    val weekLoading: StateFlow<Boolean> = _weekLoading
+
+    fun setSimpleView(on: Boolean) {
+        _simpleView.value = on
+        if (on) loadWeek() else loadDay()
+    }
+
     fun selectDay(date: LocalDate) {
         _selectedDay.value = date
-        loadDay()
+        if (_simpleView.value) loadWeek() else loadDay()
     }
 
     /** Reface ziua aleasa din datele salvate (pozitii, rotatie, locuri, vehicule, jurnal). */
-    fun loadDay() {
+    fun loadDay(force: Boolean = false) {
         val date = _selectedDay.value
+        if (force) dayCache.remove(date)
         _dayLoading.value = true
         viewModelScope.launch {
             try {
-                val zone = ZoneId.systemDefault()
-                val from = date.atStartOfDay(zone).toInstant().toEpochMilli()
-                val to = date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
-                val now = Instant.now()
-                val points = db.locationPointDao().between(from, to).map {
-                    DayTimeline.Point(it.timeUtc, it.latitude, it.longitude, it.speedKmh, it.accuracyMeters.toDouble())
-                }
-                val rotation = db.sensorSecondDao().between(from, to).mapNotNull { r ->
-                    val x = r.gxRms; val y = r.gyRms; val z = r.gzRms
-                    if (r.gyroSamples <= 0 || x == null || y == null || z == null) null
-                    else DayTimeline.Rotation(r.timeUtc, Math.sqrt(x * x + y * y + z * z))
-                }
-                val places = db.placeDao().getAll().map { PlaceRef(it.name, it.kind, it.latitude, it.longitude) }
-                val marks = db.vehicleMarkDao().between(from - DayTimeline.TRUCK_MARK_MAX_AGE_MS, to).map {
-                    DayTimeline.Mark(
-                        it.timeUtc,
-                        if (it.kind == VehicleMark.MOTO) DayTimeline.VehicleKind.MOTO else DayTimeline.VehicleKind.TRUCK,
-                        it.label, it.odometerKm
-                    )
-                }
-                val activities = ActivityProjector.project(events.since(Instant.ofEpochMilli(from).minus(java.time.Duration.ofDays(3))), now)
-                val periods = activities.map {
-                    DayTimeline.Period(it.start.toEpochMilli(), (it.end ?: now).toEpochMilli(), it.status)
-                }
-                val segments = withContext(Dispatchers.Default) {
-                    DayTimeline.build(from, minOf(to, now.toEpochMilli() + 60_000), points, rotation, places, marks, periods)
-                }
-                val totals = mutableMapOf<DriverStatus, Long>()
-                for (p in periods) {
-                    val ov = minOf(p.end, to) - maxOf(p.start, from)
-                    if (ov > 0) totals[p.status] = (totals[p.status] ?: 0L) + ov
-                }
-                val trips = segments.filterIsInstance<DayTimeline.Trip>()
-                _day.value = DayView(
-                    date = date,
-                    segments = segments,
-                    totals = totals,
-                    motoMs = trips.filter { it.vehicle == DayTimeline.VehicleKind.MOTO }.sumOf { it.end - it.start },
-                    truckKm = trips.filter { it.vehicle != DayTimeline.VehicleKind.MOTO }.sumOf { it.distanceKm }
-                )
+                _day.value = dayView(date, withEdges = true)
             } catch (e: Exception) {
                 _message.value = "Ziua nu s-a putut incarca: ${e.message}"
             } finally {
@@ -325,15 +323,187 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Toate zilele saptamanii alese, pentru varianta simplificata. */
+    fun loadWeek(force: Boolean = false) {
+        val monday = _selectedDay.value.with(java.time.DayOfWeek.MONDAY)
+        val today = LocalDate.now()
+        _weekLoading.value = true
+        viewModelScope.launch {
+            try {
+                val out = linkedMapOf<LocalDate, DayView>()
+                for (i in 0..6) {
+                    val d = monday.plusDays(i.toLong())
+                    if (d.isAfter(today)) break
+                    if (force) dayCache.remove(d)
+                    out[d] = dayView(d, withEdges = false)
+                    _weekWork.value = LinkedHashMap(out)
+                }
+            } catch (e: Exception) {
+                _message.value = "Saptamana nu s-a putut incarca: ${e.message}"
+            } finally {
+                _weekLoading.value = false
+            }
+        }
+    }
+
+    private suspend fun dayView(date: LocalDate, withEdges: Boolean): DayView {
+        val today = LocalDate.now()
+        dayCache[date]?.let { cached -> if (!withEdges || cached.restFrom != null || cached.restUntil != null || cached.segments.isEmpty()) return cached }
+        val zone = ZoneId.systemDefault()
+        val from = date.atStartOfDay(zone).toInstant().toEpochMilli()
+        val to = date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val now = Instant.now()
+        val nowMs = now.toEpochMilli()
+        val points = db.locationPointDao().between(from, to).map {
+            DayTimeline.Point(it.timeUtc, it.latitude, it.longitude, it.speedKmh, it.accuracyMeters.toDouble())
+        }
+        val rotation = db.sensorSecondDao().between(from, to).mapNotNull { r ->
+            val x = r.gxRms; val y = r.gyRms; val z = r.gzRms
+            if (r.gyroSamples <= 0 || x == null || y == null || z == null) null
+            else DayTimeline.Rotation(r.timeUtc, Math.sqrt(x * x + y * y + z * z))
+        }
+        val places = db.placeDao().getAll().map { PlaceRef(it.name, it.kind, it.latitude, it.longitude) }
+        val rawMarks = db.vehicleMarkDao().between(from - DayTimeline.TRUCK_MARK_MAX_AGE_MS, to)
+        val marks = rawMarks.filter { it.kind == VehicleMark.MOTO || it.kind == VehicleMark.TRUCK }.map {
+            DayTimeline.Mark(
+                it.timeUtc,
+                if (it.kind == VehicleMark.MOTO) DayTimeline.VehicleKind.MOTO else DayTimeline.VehicleKind.TRUCK,
+                it.label, it.odometerKm
+            )
+        }
+        val slots = vehicleSlots()
+        val confirmations = rawMarks.filter { it.kind == VehicleMark.CONFIRM }.mapNotNull { m ->
+            slots.firstOrNull { it.key == m.label }?.let { DayTimeline.Confirmation(m.timeUtc, it.kind, it.display) }
+        }
+        val activities = ActivityProjector.project(events.since(Instant.ofEpochMilli(from).minus(java.time.Duration.ofDays(3))), now)
+        val periods = activities.map {
+            DayTimeline.Period(it.start.toEpochMilli(), (it.end ?: now).toEpochMilli(), it.status)
+        }
+        val end = minOf(to, nowMs + 60_000)
+        val truckSlot = slots.first { it.key == SLOT_TRUCK1 }.display
+        val carSlot = slots.first { it.key == SLOT_CAR1 }.display
+        val segments = withContext(Dispatchers.Default) {
+            DayTimeline.build(from, end, points, rotation, places, marks, periods, confirmations)
+        }.map { seg ->
+            // Fara matricula din alegeri, se arata vehiculul din setari.
+            if (seg !is DayTimeline.Trip || seg.label != null) seg
+            else when (seg.vehicle) {
+                DayTimeline.VehicleKind.TRUCK -> seg.copy(label = truckSlot)
+                DayTimeline.VehicleKind.CAR -> seg.copy(label = carSlot)
+                else -> seg
+            }
+        }
+        var driving = 0L
+        for (p in periods) if (p.status == DriverStatus.DRIVING) {
+            val ov = minOf(p.end, to) - maxOf(p.start, from)
+            if (ov > 0) driving += ov
+        }
+        val trips = segments.filterIsInstance<DayTimeline.Trip>()
+        val moto = trips.filter { it.vehicle == DayTimeline.VehicleKind.MOTO }
+
+        // Oprirea de la marginea zilei se arata cu inceputul si sfarsitul ei reale,
+        // nu taiata la miezul noptii: din seara de dinainte pana la plecarea de dimineata.
+        var restFrom: Long? = null
+        var restUntil: Long? = null
+        if (withEdges && segments.isNotEmpty()) {
+            val first = segments.first()
+            if (first is DayTimeline.Stay && first.start - from <= 30 * 60_000L) {
+                restFrom = edgeMove(from - EDGE_LOOKUP_MS, from, places, last = true)
+            }
+            val lastSeg = segments.last()
+            if (lastSeg is DayTimeline.Stay && date != today && to - lastSeg.end <= 30 * 60_000L) {
+                restUntil = edgeMove(to, minOf(to + EDGE_LOOKUP_MS, nowMs), places, last = false)
+            }
+        }
+        val view = DayView(
+            date = date,
+            segments = segments,
+            work = DayTimeline.workSpan(segments, if (date == today) nowMs else null),
+            drivingMs = driving,
+            motoMs = moto.sumOf { it.end - it.start },
+            motoKm = moto.sumOf { it.distanceKm },
+            truckKm = trips.filter { it.vehicle == DayTimeline.VehicleKind.TRUCK }.sumOf { it.distanceKm },
+            restFrom = restFrom,
+            restUntil = restUntil,
+            isToday = date == today
+        )
+        if (date.isBefore(today)) dayCache[date] = view
+        return view
+    }
+
+    /**
+     * Sfarsitul ultimei curse dinainte de [toMs] (`last = true`) sau inceputul primei
+     * curse de dupa [fromMs], numai din pozitii. Null daca nu e niciuna in fereastra.
+     */
+    private suspend fun edgeMove(fromMs: Long, toMs: Long, places: List<PlaceRef>, last: Boolean): Long? {
+        if (toMs <= fromMs) return null
+        val pts = db.locationPointDao().between(fromMs, toMs).map {
+            DayTimeline.Point(it.timeUtc, it.latitude, it.longitude, it.speedKmh, it.accuracyMeters.toDouble())
+        }
+        val segs = withContext(Dispatchers.Default) {
+            DayTimeline.build(fromMs, toMs, pts, emptyList(), places, emptyList(), emptyList())
+        }.filterIsInstance<DayTimeline.Trip>()
+        return if (last) segs.lastOrNull()?.end else segs.firstOrNull()?.start
+    }
+
+    /** Pune vehiculul ales pe cursa (dupa mijlocul ei), apoi reface ziua. */
+    fun confirmTrip(trip: DayTimeline.Trip, slotKey: String) {
+        viewModelScope.launch {
+            db.vehicleMarkDao().insert(
+                VehicleMark(timeUtc = (trip.start + trip.end) / 2, kind = VehicleMark.CONFIRM, label = slotKey)
+            )
+            val date = Instant.ofEpochMilli(trip.start).atZone(ZoneId.systemDefault()).toLocalDate()
+            dayCache.remove(date)
+            if (date == _selectedDay.value) loadDay()
+            _message.value = "Vehicul confirmat: ${vehicleSlots().firstOrNull { it.key == slotKey }?.display ?: slotKey}"
+        }
+    }
+
+    /** O oprire din istoric devine loc salvat. */
+    fun saveStayAsPlace(name: String, kind: String, stay: DayTimeline.Stay) {
+        savePlace(name, kind, stay.lat, stay.lon, DayTimeline.MAX_ACCURACY_M.toFloat() / 2)
+        dayCache.clear()
+        viewModelScope.launch { delay(300); loadDay() }
+    }
+
     // ------------------------------------------------------------ vehicule si 0–100 permanent
 
-    private val _motos = MutableStateFlow(listOf(prefs.moto1Name to prefs.moto1Plate, prefs.moto2Name to prefs.moto2Plate))
-    /** Cele doua motociclete: nume si matricula. */
-    val motos: StateFlow<List<Pair<String, String>>> = _motos
+    /**
+     * Un vehicul din setari: Motocicleta 1 si 2, Camion 1, Masina 1.
+     * [display] apare in istoric si in notificari: numele, altfel titlul, plus matricula.
+     */
+    data class VehicleSlot(val key: String, val title: String, val kind: DayTimeline.VehicleKind, val name: String, val plate: String) {
+        val display: String get() = listOf(name.ifBlank { title }, plate).filter { it.isNotBlank() }.joinToString(" ")
+    }
 
-    fun setMoto(index: Int, name: String, plate: String) {
-        if (index == 0) { prefs.moto1Name = name; prefs.moto1Plate = plate } else { prefs.moto2Name = name; prefs.moto2Plate = plate }
-        _motos.value = listOf(prefs.moto1Name to prefs.moto1Plate, prefs.moto2Name to prefs.moto2Plate)
+    private fun vehicleSlots(): List<VehicleSlot> = listOf(
+        VehicleSlot(SLOT_MOTO1, "Motocicleta 1", DayTimeline.VehicleKind.MOTO, prefs.moto1Name, prefs.moto1Plate),
+        VehicleSlot(SLOT_MOTO2, "Motocicleta 2", DayTimeline.VehicleKind.MOTO, prefs.moto2Name, prefs.moto2Plate),
+        VehicleSlot(SLOT_TRUCK1, "Camion 1", DayTimeline.VehicleKind.TRUCK, prefs.truck1Name, prefs.truck1Plate),
+        VehicleSlot(SLOT_CAR1, "Masina 1", DayTimeline.VehicleKind.CAR, prefs.car1Name, prefs.car1Plate)
+    )
+
+    private val _vehicles = MutableStateFlow(vehicleSlots())
+    val vehicles: StateFlow<List<VehicleSlot>> = _vehicles
+
+    fun setVehicle(key: String, name: String, plate: String) {
+        when (key) {
+            SLOT_MOTO1 -> { prefs.moto1Name = name; prefs.moto1Plate = plate }
+            SLOT_MOTO2 -> { prefs.moto2Name = name; prefs.moto2Plate = plate }
+            SLOT_TRUCK1 -> { prefs.truck1Name = name; prefs.truck1Plate = plate }
+            SLOT_CAR1 -> { prefs.car1Name = name; prefs.car1Plate = plate }
+        }
+        _vehicles.value = vehicleSlots()
+        dayCache.clear()
+    }
+
+    private val _afterDriving = MutableStateFlow(prefs.afterDrivingStatus)
+    /** Ce se pune cand nu se mai detecteaza mers. */
+    val afterDriving: StateFlow<DriverStatus> = _afterDriving
+
+    fun setAfterDriving(status: DriverStatus) {
+        prefs.afterDrivingStatus = status
+        _afterDriving.value = prefs.afterDrivingStatus
     }
 
     private val _sprintAuto = MutableStateFlow(prefs.sprintAuto)
@@ -653,10 +823,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Dialogul care poate fi deschis peste ecranul principal. */
     enum class Dialog { History, ShiftStart, ShiftEnd, ManualEntry, TruckArrival }
 
-    private companion object {
-        /** Cat de departe in urma se cauta intervale necompletate. */
-        val GAP_LOOKBACK: Duration = Duration.ofDays(60)
-    }
 
     // ------------------------------------------------------------- export
 
@@ -727,4 +893,17 @@ fun DriverStatus.label(): String = when (this) {
     DriverStatus.WORK -> "Alta munca"
     DriverStatus.AVAILABILITY -> "Disponibil"
     DriverStatus.REST -> "Repaus"
+
+    companion object {
+        /** Cat de departe in urma se cauta intervale necompletate. */
+        private val GAP_LOOKBACK: Duration = Duration.ofDays(60)
+
+        const val SLOT_MOTO1 = "MOTO1"
+        const val SLOT_MOTO2 = "MOTO2"
+        const val SLOT_TRUCK1 = "TRUCK1"
+        const val SLOT_CAR1 = "CAR1"
+        /** Cat de departe se cauta, inainte si dupa zi, capetele opririi de noapte. */
+        private const val EDGE_LOOKUP_MS = 18 * 3_600_000L
+    }
+
 }

@@ -33,9 +33,14 @@ object DayTimeline {
     data class Point(val t: Long, val lat: Double, val lon: Double, val speedKmh: Double, val accuracyM: Double)
     data class Rotation(val t: Long, val radS: Double)
     data class Mark(val t: Long, val kind: VehicleKind, val label: String, val odometerKm: Int?)
+    /**
+     * Vehiculul confirmat de sofer pentru cursa care contine momentul [t]
+     * (mijlocul cursei, cand a fost confirmata). Bate orice deducere.
+     */
+    data class Confirmation(val t: Long, val kind: VehicleKind, val label: String)
     data class Period(val start: Long, val end: Long, val status: DriverStatus)
 
-    enum class VehicleKind { MOTO, TRUCK, UNKNOWN }
+    enum class VehicleKind { MOTO, TRUCK, CAR, UNKNOWN }
 
     sealed interface Segment {
         val start: Long
@@ -61,7 +66,13 @@ object DayTimeline {
         val from: PlaceRef?,
         val to: PlaceRef?,
         val distanceKm: Double,
-        val maxSpeedKmh: Double
+        val maxSpeedKmh: Double,
+        /** Cat de sigura e deducerea vehiculului, 0–100; 100 cand e confirmat. */
+        val score: Int = 0,
+        /** Vehiculul a fost ales de sofer (confirmare sau butonul din notificare). */
+        val confirmed: Boolean = false,
+        /** Partea minutelor cu rotatie de motocicleta, 0–1; null fara giroscop. */
+        val motoShare: Double? = null
     ) : Segment
 
     data class NoSignal(override val start: Long, override val end: Long) : Segment
@@ -91,7 +102,8 @@ object DayTimeline {
         rotation: List<Rotation>,
         places: List<PlaceRef>,
         marks: List<Mark>,
-        periods: List<Period>
+        periods: List<Period>,
+        confirmations: List<Confirmation> = emptyList()
     ): List<Segment> {
         val n = ((dayEnd - dayStart) / MIN).toInt()
         if (n <= 0) return emptyList()
@@ -177,13 +189,84 @@ object DayTimeline {
                 merged[merged.lastIndex] = stay(prev.start, asStay.end, good, places, periods)
             } else merged += asStay
         }
-        // De unde si pana unde: locul opririi dinainte si al celei de dupa.
+        // De unde si pana unde: locul opririi dinainte si al celei de dupa; apoi vehiculul.
         return merged.mapIndexed { k, seg ->
-            if (seg !is Trip) seg else seg.copy(
-                from = (merged.getOrNull(k - 1) as? Stay)?.place,
-                to = (merged.getOrNull(k + 1) as? Stay)?.place
+            if (seg !is Trip) seg else decideVehicle(
+                seg.copy(
+                    from = (merged.getOrNull(k - 1) as? Stay)?.place,
+                    to = (merged.getOrNull(k + 1) as? Stay)?.place
+                ),
+                marks, confirmations
             )
         }
+    }
+
+    /** Peste aceasta viteza nu e camionul: limitatorul il tine la ~90 km/h. */
+    const val TRUCK_MAX_KMH = 95.0
+
+    /**
+     * Vehiculul cursei, cu un scor de incredere.
+     *
+     * 1. Confirmarea soferului bate tot (scor 100).
+     * 2. Butonul din notificarea „Pe motocicleta” (o alegere [MOTO_MARK_LEAD_MS]
+     *    inainte de cursa sau in timpul ei) — tot confirmare.
+     * 3. Altfel se deduce: partea de motocicleta vine din giroscop; restul se
+     *    imparte intre camion si masina. In mod obisnuit e camionul (80%);
+     *    capetele intr-o parcare sau un depozit il intaresc, plecarea sau sosirea
+     *    acasa il slabesc (camionul nu sta acasa), iar peste [TRUCK_MAX_KMH] nu
+     *    mai poate fi camion.
+     */
+    fun decideVehicle(t: Trip, marks: List<Mark>, confirmations: List<Confirmation>): Trip {
+        val conf = confirmations.filter { it.t in t.start until t.end }.maxByOrNull { it.t }
+        if (conf != null) {
+            val mark = if (conf.kind == VehicleKind.TRUCK) truckMark(t, marks) else null
+            return t.copy(vehicle = conf.kind, label = conf.label, odometerKm = mark?.odometerKm, score = 100, confirmed = true)
+        }
+        val motoMark = marks.filter { it.kind == VehicleKind.MOTO && it.t in (t.start - MOTO_MARK_LEAD_MS) until t.end }.maxByOrNull { it.t }
+        if (motoMark != null) return t.copy(vehicle = VehicleKind.MOTO, label = motoMark.label, odometerKm = null, score = 100, confirmed = true)
+
+        val share = t.motoShare ?: return t.copy(vehicle = VehicleKind.UNKNOWN, label = null, odometerKm = null, score = 0)
+        val kinds = listOfNotNull(t.from?.kind, t.to?.kind)
+        var truckFactor = 0.8
+        if (kinds.any { it == PlaceKinds.TRUCK_PARKING || it == PlaceKinds.DEPOT }) truckFactor += 0.15
+        if (kinds.any { it == PlaceKinds.HOME }) truckFactor -= 0.4
+        if (t.maxSpeedKmh > TRUCK_MAX_KMH) truckFactor = 0.05
+        val sMoto = share
+        val sTruck = (1 - share) * truckFactor
+        val sCar = (1 - share) * (1 - truckFactor)
+        val (vehicle, best) = listOf(VehicleKind.MOTO to sMoto, VehicleKind.TRUCK to sTruck, VehicleKind.CAR to sCar)
+            .maxByOrNull { it.second }!!
+        val mark = if (vehicle == VehicleKind.TRUCK) truckMark(t, marks) else null
+        return t.copy(
+            vehicle = vehicle, label = mark?.label, odometerKm = mark?.odometerKm,
+            score = (best * 100).toInt().coerceIn(0, 99), confirmed = false
+        )
+    }
+
+    private fun truckMark(t: Trip, marks: List<Mark>): Mark? =
+        marks.filter { it.kind == VehicleKind.TRUCK && it.t <= t.end && t.end - it.t <= TRUCK_MARK_MAX_AGE_MS }.maxByOrNull { it.t }
+
+    /**
+     * Cat ai stat la lucru: de la sosirea la camion pana la plecarea spre casa.
+     *
+     * Inceputul e sfarsitul ultimei curse care nu e cu camionul (motocicleta,
+     * masina) dinaintea primei curse cu camionul; fara o asemenea cursa, chiar
+     * inceputul primei curse cu camionul. Sfarsitul, simetric: inceputul primei
+     * curse care nu e cu camionul dupa ultima cu camionul, altfel sfarsitul
+     * ultimei curse cu camionul (sau [now], daca ziua inca nu s-a incheiat si
+     * soferul e tot la lucru). Null intr-o zi fara camion.
+     */
+    fun workSpan(segments: List<Segment>, now: Long? = null): Pair<Long, Long>? {
+        val trips = segments.filterIsInstance<Trip>()
+        val firstTruck = trips.indexOfFirst { it.vehicle == VehicleKind.TRUCK }
+        if (firstTruck < 0) return null
+        val lastTruck = trips.indexOfLast { it.vehicle == VehicleKind.TRUCK }
+        val start = trips.subList(0, firstTruck).lastOrNull { it.vehicle != VehicleKind.TRUCK }?.end
+            ?: trips[firstTruck].start
+        val homeTrip = trips.drop(lastTruck + 1).firstOrNull { it.vehicle != VehicleKind.TRUCK }
+        val end = homeTrip?.start
+            ?: if (now != null && segments.last().end >= now - 5 * MIN) now else trips[lastTruck].end
+        return start to end
     }
 
     /**
@@ -224,16 +307,7 @@ object DayTimeline {
     private fun trip(t0: Long, t1: Long, a: Int, b: Int, kind: Array<VehicleKind>, pts: List<Point>, marks: List<Mark>): Trip {
         val known = (a until b).map { kind[it] }.filter { it != VehicleKind.UNKNOWN }
         val moto = known.count { it == VehicleKind.MOTO }
-        val vehicle = when {
-            known.isEmpty() -> VehicleKind.UNKNOWN
-            moto * 2 >= known.size -> VehicleKind.MOTO
-            else -> VehicleKind.TRUCK
-        }
-        val mark = when (vehicle) {
-            VehicleKind.MOTO -> marks.filter { it.kind == VehicleKind.MOTO && it.t in (t0 - MOTO_MARK_LEAD_MS) until t1 }.maxByOrNull { it.t }
-            VehicleKind.TRUCK -> marks.filter { it.kind == VehicleKind.TRUCK && it.t <= t1 && t1 - it.t <= TRUCK_MARK_MAX_AGE_MS }.maxByOrNull { it.t }
-            VehicleKind.UNKNOWN -> null
-        }
+        val share = if (known.isEmpty()) null else moto.toDouble() / known.size
         val inside = pts.filter { it.t in t0 until t1 && it.accuracyM <= 25.0 }
         var dist = 0.0
         for (k in 1 until inside.size) {
@@ -243,9 +317,9 @@ object DayTimeline {
             if (dt > 0 && d / dt < 70.0) dist += d          // sub 250 km/h; altfel e un salt GPS
         }
         return Trip(
-            start = t0, end = t1, vehicle = vehicle,
-            label = mark?.label, odometerKm = mark?.odometerKm,
-            from = null, to = null,
+            start = t0, end = t1, vehicle = VehicleKind.UNKNOWN,
+            label = null, odometerKm = null,
+            from = null, to = null, motoShare = share,
             distanceKm = dist / 1000.0,
             maxSpeedKmh = inside.maxOfOrNull { it.speedKmh } ?: 0.0
         )

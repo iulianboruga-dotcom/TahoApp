@@ -52,9 +52,13 @@ data class ContinuousDrivingResult(
  *    Regulamentul o spune explicit, iar o implementare care insumeaza
  *    duratele fara sa verifice ordinea accepta gresit a doua varianta.
  *
- * 2. **Numai repausul constituie pauza.** O oprire in care soferul descarca
- *    marfa este [DriverStatus.WORK]: opreste acumularea timpului de condus,
- *    dar nu reseteaza contorul.
+ * 2. **Pauza = repaus sau disponibilitate, ca la tahograf.** Contorul de
+ *    condus continuu al tahografului digital (anexa IC la Reg. 2016/799,
+ *    „cumulative break time”) aduna ca pauza perioadele de REPAUS si de
+ *    DISPONIBILITATE de cel putin 15 minute; asa le numara si controalele.
+ *    Perioadele alaturate de repaus si disponibilitate formeaza o singura
+ *    pauza. O oprire in care soferul descarca marfa este [DriverStatus.WORK]:
+ *    opreste acumularea timpului de condus, dar nu reseteaza contorul.
  *
  * 3. **O oprire scurta nu reseteaza nimic.** Douazeci de minute la semafor
  *    sau in trafic nu indeplinesc nicio conditie.
@@ -83,7 +87,7 @@ object ContinuousDrivingAnalyzer {
             )
         }
 
-        for (activity in activities.sortedBy { it.start }) {
+        for (activity in mergeBreaks(activities.sortedBy { it.start })) {
             val length = activity.duration(now)
 
             when (activity.status) {
@@ -127,7 +131,8 @@ object ContinuousDrivingAnalyzer {
                     }
                 }
 
-                // Munca si disponibilitatea opresc acumularea, dar nu reseteaza.
+                // Munca opreste acumularea, dar nu reseteaza. (Disponibilitatea a
+                // devenit pauza in mergeBreaks.)
                 DriverStatus.WORK, DriverStatus.AVAILABILITY -> Unit
             }
         }
@@ -142,4 +147,23 @@ object ContinuousDrivingAnalyzer {
             violations = violations
         )
     }
+
+    /**
+     * Disponibilitatea devine pauza, iar perioadele de pauza lipite una de alta
+     * (repaus + disponibilitate, de exemplu) se unesc intr-una singura.
+     */
+    private fun mergeBreaks(sorted: List<Activity>): List<Activity> {
+        val out = mutableListOf<Activity>()
+        for (a in sorted) {
+            val asBreak = if (a.status == DriverStatus.AVAILABILITY) a.copy(status = DriverStatus.REST) else a
+            val prev = out.lastOrNull()
+            if (asBreak.status == DriverStatus.REST && prev != null && prev.status == DriverStatus.REST &&
+                prev.end != null && !prev.end.isBefore(asBreak.start)
+            ) {
+                out[out.lastIndex] = prev.copy(end = asBreak.end?.let { if (it.isAfter(prev.end)) it else prev.end })
+            } else out += asBreak
+        }
+        return out
+    }
+
 }

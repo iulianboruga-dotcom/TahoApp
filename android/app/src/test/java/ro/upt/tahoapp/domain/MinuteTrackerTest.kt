@@ -56,6 +56,19 @@ class MinuteTrackerTest {
     }
 
     @Test
+    fun `dupa oprire se trece in starea aleasa in setari`() {
+        val tr = MinuteTracker()
+        tr.stopStatus = DriverStatus.AVAILABILITY
+        var m = feed(tr, 0, 60, 0.0)
+        m = feed(tr, 60, 600, 50.0, start = m)
+        feed(tr, 600, 900, 0.0, start = m)
+        val t = run(tr, 1000).map { it.newState }
+        assertEquals(listOf(DriverStatus.DRIVING, DriverStatus.AVAILABILITY), t)
+        tr.stopStatus = DriverStatus.DRIVING              // nu are sens: ramane pauza
+        assertEquals(DriverStatus.REST, tr.stopStatus)
+    }
+
+    @Test
     fun `o oprire de doua minute intrerupe condusul, ca la tahograf`() {
         val tr = MinuteTracker()
         var m = feed(tr, 0, 60, 0.0)

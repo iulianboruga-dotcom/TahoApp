@@ -46,7 +46,9 @@ Tahograful digital înregistrează patru stări, pe care aplicația le reproduce
 | `AVAILABILITY` | pătrat tăiat | Disponibilitate: așteptare, timp ca al doilea șofer | Manual, din aplicație |
 | `REST` | pat | Pauză sau repaus | Automat (vehicul oprit) sau manual |
 
-**Regula-cheie:** doar `REST` resetează contorul de condus continuu. `WORK` și `AVAILABILITY` opresc acumularea timpului de condus, dar **nu** șterg cele 4h30 acumulate.
+**Regula-cheie:** `REST` și `AVAILABILITY` resetează contorul de condus continuu, ca la tahograful digital: contorul lui („cumulative break time”, anexa IC la Reg. 2016/799) adună ca pauză repausul și disponibilitatea de cel puțin 15 minute, iar perioadele lipite se unesc într-o singură pauză. `WORK` oprește acumularea timpului de condus, dar **nu** șterge cele 4h30 acumulate. Repausul zilnic și săptămânal rămâne numai `REST`.
+
+*Notă:* art. 4 lit. d) definește pauza ca timp folosit exclusiv pentru odihnă, deci la litera textului disponibilitatea nu ar fi pauză. Aplicația urmează însă tahograful și practica de la controale (decizie din 30.12.2026).
 
 ---
 

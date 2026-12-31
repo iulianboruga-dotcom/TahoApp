@@ -52,7 +52,7 @@ object WarningEvaluator {
         }
 
         // --- pauza indeplinita (CF15) ---
-        if (state.currentStatus == DriverStatus.REST) {
+        if (state.currentStatus == DriverStatus.REST || state.currentStatus == DriverStatus.AVAILABILITY) {
             val resting = Duration.between(state.currentStatusSince, state.evaluatedAt)
             if (resting >= RegulationLimits.BREAK_MIN) {
                 warnings += DriverWarning.BreakCompleted(

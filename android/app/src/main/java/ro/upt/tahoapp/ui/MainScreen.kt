@@ -19,7 +19,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Place
-import androidx.compose.material.icons.filled.Today
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Timer
@@ -133,10 +133,10 @@ fun MainScreen(
                     label = { Text("Tahograf") }
                 )
                 NavigationBarItem(
-                    selected = tab == MainViewModel.Tab.ZIUA,
-                    onClick = { viewModel.selectTab(MainViewModel.Tab.ZIUA) },
-                    icon = { Icon(Icons.Filled.Today, contentDescription = null) },
-                    label = { Text("Ziua") }
+                    selected = tab == MainViewModel.Tab.ISTORIC,
+                    onClick = { viewModel.selectTab(MainViewModel.Tab.ISTORIC) },
+                    icon = { Icon(Icons.Filled.History, contentDescription = null) },
+                    label = { Text("Istoric") }
                 )
                 NavigationBarItem(
                     selected = tab == MainViewModel.Tab.LOCURI,
@@ -151,7 +151,7 @@ fun MainScreen(
                     label = { Text("Sprint") }
                 )
                 NavigationBarItem(
-                    selected = tab == MainViewModel.Tab.SETARI,
+                    selected = tab == MainViewModel.Tab.SETARI || tab == MainViewModel.Tab.SENZORI || tab == MainViewModel.Tab.VEHICULE,
                     onClick = { viewModel.selectTab(MainViewModel.Tab.SETARI) },
                     icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
                     label = { Text("Setari") }
@@ -163,7 +163,8 @@ fun MainScreen(
             when (tab) {
                 MainViewModel.Tab.TAHOGRAF -> TachographScreen(viewModel, onRequestPermissions)
                 MainViewModel.Tab.LOCURI -> PlacesScreen(viewModel)
-                MainViewModel.Tab.ZIUA -> DayScreen(viewModel)
+                MainViewModel.Tab.ISTORIC -> DayScreen(viewModel)
+                MainViewModel.Tab.VEHICULE -> DayScreen(viewModel, confirmMode = true)
                 MainViewModel.Tab.SPRINT -> SprintScreen(viewModel)
                 MainViewModel.Tab.SENZORI -> LiveSensorsScreen(viewModel)
                 MainViewModel.Tab.SETARI -> SettingsScreen(viewModel)

@@ -1,5 +1,8 @@
 package ro.upt.tahoapp.ui
 
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.platform.LocalClipboardManager
+import android.widget.Toast
 import android.content.Intent
 import android.net.Uri
 import android.os.Looper
@@ -144,7 +147,7 @@ fun PlacesScreen(viewModel: MainViewModel) {
             item {
                 Text("Pozitia in timp real", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "Apasa pe o pozitie ca s-o salvezi. Asteapta una verde — precizie sub 10 m.",
+                    "Apasa pe o pozitie ca s-o salvezi, s-o denumesti sau sa-i copiezi coordonatele. Asteapta una verde — precizie sub 10 m.",
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(bottom = 6.dp)
                 )
@@ -190,7 +193,9 @@ fun PlacesScreen(viewModel: MainViewModel) {
                 viewModel.savePlace(name, kind, fix.latitude, fix.longitude, fix.accuracyM)
                 saving = null
             },
-            onCancel = { saving = null }
+            onCancel = { saving = null },
+            lat = fix.latitude,
+            lon = fix.longitude
         )
     }
 
@@ -205,7 +210,9 @@ fun PlacesScreen(viewModel: MainViewModel) {
                 viewModel.updatePlace(place.id, name, kind)
                 editing = null
             },
-            onCancel = { editing = null }
+            onCancel = { editing = null },
+            lat = place.latitude,
+            lon = place.longitude
         )
     }
 
@@ -254,7 +261,13 @@ private fun PlaceRow(place: Place, onMaps: () -> Unit, onEdit: () -> Unit, onDel
                 " · ±${place.accuracyM.toInt()} m",
             style = MaterialTheme.typography.bodySmall
         )
-        Row {
+        Row(Modifier.horizontalScroll(rememberScrollState())) {
+            val clipboard = LocalClipboardManager.current
+            val context = LocalContext.current
+            TextButton(onClick = {
+                clipboard.setText(AnnotatedString(coords(place.latitude, place.longitude)))
+                Toast.makeText(context, "Coordonate copiate", Toast.LENGTH_SHORT).show()
+            }) { Text("Copiaza") }
             TextButton(onClick = onMaps) { Text("Google Maps") }
             TextButton(onClick = onEdit) { Text("Editeaza") }
             TextButton(onClick = onDelete) { Text("Sterge") }
@@ -263,16 +276,22 @@ private fun PlaceRow(place: Place, onMaps: () -> Unit, onEdit: () -> Unit, onDel
     HorizontalDivider(color = Color.LightGray.copy(alpha = 0.4f))
 }
 
+/**
+ * Salvarea sau editarea unui loc. Cu [lat]/[lon], dialogul are si butoanele
+ * „Copiaza coordonatele” (pentru Google Maps sau un mesaj) si „Google Maps”.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PlaceDialog(
+internal fun PlaceDialog(
     title: String,
     subtitle: String,
     warning: String?,
     initialName: String,
     initialKind: String,
     onSave: (name: String, kind: String) -> Unit,
-    onCancel: () -> Unit
+    onCancel: () -> Unit,
+    lat: Double? = null,
+    lon: Double? = null
 ) {
     var name by remember { mutableStateOf(initialName) }
     var kind by remember { mutableStateOf(initialKind) }
@@ -283,6 +302,7 @@ private fun PlaceDialog(
         text = {
             Column {
                 Text(subtitle, style = MaterialTheme.typography.bodySmall)
+                if (lat != null && lon != null) CoordActions(lat, lon)
                 warning?.let { Text(it, color = FAIR, style = MaterialTheme.typography.bodySmall) }
                 OutlinedTextField(
                     value = name,
@@ -306,7 +326,28 @@ private fun PlaceDialog(
     )
 }
 
-private fun coords(lat: Double, lon: Double) = String.format(Locale.US, "%.6f, %.6f", lat, lon)
+internal fun coords(lat: Double, lon: Double) = String.format(Locale.US, "%.6f, %.6f", lat, lon)
+
+/**
+ * „Copiaza” pune „lat, lon” in clipboard — se lipeste direct in cautarea din
+ * Google Maps sau intr-un mesaj; „Google Maps” deschide locul.
+ */
+@Composable
+internal fun CoordActions(lat: Double, lon: Double) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    Row {
+        TextButton(onClick = {
+            clipboard.setText(AnnotatedString(coords(lat, lon)))
+            Toast.makeText(context, "Coordonate copiate: ${coords(lat, lon)}", Toast.LENGTH_SHORT).show()
+        }) { Text("Copiaza coordonatele") }
+        TextButton(onClick = {
+            context.startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse(PlacesKml.mapsUrl(lat, lon))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }) { Text("Google Maps") }
+    }
+}
 
 private const val MAX_FIXES = 30
 private const val VISIBLE_FIXES = 8

@@ -30,7 +30,7 @@ Fiecare poziție salvată poartă modul aplicat efectiv și nivelul bateriei, pe
 
 | Parametru | Valoare | Unde este definit |
 |---|---|---|
-| Interval de solicitare | după mod | `GpsMode`, `AppPreferences.intervalMs` |
+| Interval de solicitare | fix pe mod (Maxim 1 s, Moderat 2 s, Night 5 s); doar Custom se alege din Setări (1–600 s); cu 0–100 pornit, mereu Maxim | `GpsMode`, `AppPreferences.intervalMs` |
 | Tact de evaluare, independent de poziții | **30 s** | `TICK_INTERVAL_MS` |
 | Prioritate | `PRIORITY_HIGH_ACCURACY` | cerere GNSS, precizie maximă |
 | Așteptare poziție precisă | dezactivată | `setWaitForAccurateLocation(false)` |
@@ -189,7 +189,7 @@ Nume, tip (`PARCARE`, `DEPOZIT`, `ALTUL`), latitudine, longitudine, precizia la 
 
 ### Preferințe locale
 
-Nu conțin date de evidență. Doar: dacă întrebarea despre orele anterioare a fost pusă, ultimul număr de înmatriculare, ultimul kilometraj, modul de utilizare; modul GPS ales și intervalul fiecărui mod; pragul bateriei și starea regulii bateriei; semnul de viață al serviciului; comutatoarele accelerometrului și giroscopului; intervalul fișierelor GPX.
+Nu conțin date de evidență. Doar: dacă întrebarea despre orele anterioare a fost pusă, ultimul număr de înmatriculare, ultimul kilometraj, modul de utilizare; modul GPS ales și intervalul modului Custom; starea de după oprire; vehiculele (nume, matricule); pragul bateriei și starea regulii bateriei; semnul de viață al serviciului; comutatoarele accelerometrului și giroscopului; intervalul fișierelor GPX.
 
 ---
 
@@ -399,17 +399,23 @@ Locurile salvate au acum patru tipuri: **Acasă**, **Parcare camion**, **Depozit
 | **Motocicleta nu e tahograf** | un minut în mișcare în care a zecea percentilă a rotației pe secundă trece de **0,06 rad/s** (~3,4 °/s) e motocicletă: nu se pune condus; prima cursă după 10 min fără motocicletă aduce notificarea „Pe motocicletă” cu câte un buton pentru fiecare motocicletă din Setări | `MOTO_P10_RAD_S`, `MOTO_BREAK_MS`; validat pe 21–27.12: 0 din 1.056 de minute de camion confundate, 281 din 307 minute de motocicletă recunoscute |
 | **La camion** | la intrarea în parcarea camionului (după 1 min în rază), venind cu motocicleta (ultimul minut de moto cu cel mult 20 min înainte), notificarea „Ai ajuns la camion” deschide matricula și kilometrajul; cu tura oprită, pornește tura | cel mult o dată la 6 ore |
 | **GPS blocat** | nicio poziție sub 25 m de **10 min**, deși o poziție aproximativă (WiFi, rețea) recentă e la peste **2 km** de ultima poziție precisă → avertizare „GPS-ul pare blocat — repornește telefonul”, o dată pe episod | `GpsStallDetector`; reluat pe 21–24.12: ar fi anunțat 21.12 16:57, 23.12 12:49, 24.12 12:40, niciodată acasă |
-| **0–100 permanent** | cu comutatorul din ecranul Sprint pornit, serviciul rulează continuu un cronometru de accelerație și unul de frânare pe pozițiile lui; se salvează accelerările care trec de 30 km/h și frânările 100–0 complete, cu vehiculul recunoscut; acasă nu se măsoară | `SprintAuto` |
+| **După oprire** | când nu se mai detectează mers, starea trece pe ce s-a ales în Setări → „După oprire”: **timp la dispoziție** (implicit), pauză sau altă muncă; acasă rămâne repaus. Disponibilitatea de cel puțin 15 min contează ca pauză la regula de 4h30, ca la tahograf | `MinuteTracker.stopStatus`, `AppPreferences.afterDrivingStatus` |
+| **0–100 permanent** | cu comutatorul din ecranul Sprint pornit, serviciul rulează continuu un cronometru de accelerație și unul de frânare pe pozițiile lui; se salvează accelerările care trec de 30 km/h și frânările 100–0 complete, cu vehiculul recunoscut; acasă nu se măsoară; cât e pornit, GPS-ul e mereu pe Maxim (1 s) | `SprintAuto` |
 
 Alegerile de vehicul (motocicleta apăsată în notificare, camionul cu matricula și km) se salvează în tabelul `vehicle_marks` (schema **7**, migrarea 6→7 adaugă tabelul) — nu în jurnalul tahografului.
 
-### Meniul Ziua
+### Meniul Istoric (fostul „Ziua”)
 
 Ziua aleasă (zilele săptămânii, cu săgeți pentru săptămâna anterioară) se reconstruiește la cerere din poziții, rotația pe secundă, locurile salvate, alegerile de vehicul și jurnal (`DayTimeline`):
 
 - fiecare minut e *în mișcare* (centrul pozițiilor se mută ≥ 60 m/min, sau ≥ 30 m/min cu viteză peste 10 km/h), *pe loc* sau *fără semnal*; giroscopul nemișcat bate GPS-ul;
 - opririle sub 3 min rămân în cursă, „mișcările” sub 2 min sau sub 200 m sunt zgomot, golurile de semnal peste 10 min apar ca atare;
-- o cursă e **Moto** dacă majoritatea minutelor ei sunt de motocicletă, altfel **Camion**; eticheta vine din alegerea de vehicul (motocicleta apăsată cu cel mult 15 min înainte; camionul din ultima alegere din ultimele 18 h);
-- o oprire primește numele locului salvat cel mai apropiat și activitățile din jurnal din acel interval.
+- **vehiculul cursei** (`decideVehicle`), cu un scor 0–100: confirmarea șoferului (100) → butonul din notificarea „Pe motocicletă” (100) → deducere: partea de motocicletă din giroscop, restul împărțit camion/mașină (camion 80%; +15 cu un capăt în parcare/depozit; −40 cu un capăt acasă; peste 95 km/h nu mai e camion). Vehiculele sunt cele din Setări: Motocicleta 1, 2, Camion 1, Mașina 1;
+- confirmarea se face atingând cursa în Istoric sau din Setări → „Confirmă vehiculele curselor”; se salvează în `vehicle_marks` cu `kind = CONFIRM`, la mijlocul cursei (cursele se recalculează, deci se leagă de un moment, nu de un id) — fără schimbare de schemă;
+- **La lucru** (`workSpan`): de la sfârșitul ultimei curse care nu e cu camionul dinaintea primei curse cu camionul (sosirea la camion) până la începutul primei curse care nu e cu camionul după ultima cu camionul (plecarea spre casă);
+- oprirea de la marginea zilei se arată cu capetele ei reale (de aseară până la plecarea de dimineață), nu tăiată la miezul nopții;
+- munca, disponibilitatea și pauza **nu se afișează** — fără tahograf nu se pot deosebi; codul a rămas comentat pentru conectarea la tahograf;
+- o oprire se atinge pentru coordonate (copiere, Google Maps) și salvare ca loc, cu nume;
+- butonul **Simplu** arată doar orele de lucru pe fiecare zi a săptămânii și totalul.
 
 Pe datele din 21–24.12, ziua iese ca: *Acasă → Moto → Almacén Central → Camion → … → Almacén Central → Moto → Acasă*, cu opririle de la încărcare și descărcare ca locuri nesalvate (se pot salva din meniul Locuri).

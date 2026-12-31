@@ -3,9 +3,10 @@ package ro.upt.tahoapp.domain.model
 /**
  * Cele patru stari inregistrate de un tahograf digital.
  *
- * Distinctia dintre ele nu este cosmetica: [WORK] si [AVAILABILITY] opresc
- * acumularea timpului de condus, dar NU reseteaza contorul de condus continuu.
- * Doar [REST] il reseteaza, si numai daca dureaza suficient.
+ * Distinctia dintre ele nu este cosmetica: [WORK] opreste acumularea timpului
+ * de condus, dar NU reseteaza contorul de condus continuu. [REST] si
+ * [AVAILABILITY] il reseteaza, ca la tahograf, daca dureaza suficient. Repausul
+ * zilnic si saptamanal ramane insa numai [REST].
  */
 enum class DriverStatus {
     /** Vehiculul se deplaseaza. */
@@ -17,15 +18,16 @@ enum class DriverStatus {
     /** Disponibilitate: asteptare, timp petrecut ca al doilea sofer. */
     AVAILABILITY,
 
-    /** Pauza sau repaus. Singura stare care poate reseta condusul continuu. */
+    /** Pauza sau repaus. Singura stare care conteaza ca repaus zilnic sau saptamanal. */
     REST;
 
     /** Contribuie la timpul de conducere? */
     val isDriving: Boolean get() = this == DRIVING
 
     /**
-     * Poate constitui pauza in sensul art. 7?
-     * Doar repausul; o oprire in care soferul descarca marfa este munca.
+     * Conteaza ca pauza pentru condusul continuu (art. 7)? Repausul si
+     * disponibilitatea, cum le numara tahograful; o oprire in care soferul
+     * descarca marfa este munca.
      */
-    val isBreak: Boolean get() = this == REST
+    val isBreak: Boolean get() = this == REST || this == AVAILABILITY
 }

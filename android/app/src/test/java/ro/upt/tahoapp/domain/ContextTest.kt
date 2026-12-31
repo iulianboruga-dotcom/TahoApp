@@ -147,4 +147,53 @@ class ContextTest {
         assertEquals(1, segs.size)
         assertEquals("Acasa", (segs[0] as DayTimeline.Stay).place?.name)
     }
+
+    // ------------------------------------------------------------ vehiculul si timpul de lucru
+
+    private fun trip(start: Int, end: Int, share: Double?, vmax: Double, from: PlaceRef?, to: PlaceRef?) = DayTimeline.Trip(
+        start = t0 + start * 60_000L, end = t0 + end * 60_000L, vehicle = DayTimeline.VehicleKind.UNKNOWN,
+        label = null, odometerKm = null, from = from, to = to, distanceKm = 10.0, maxSpeedKmh = vmax, motoShare = share
+    )
+
+    @Test
+    fun `vehiculul dedus cu scor`() {
+        val moto = DayTimeline.decideVehicle(trip(0, 10, 0.9, 110.0, home, depot), emptyList(), emptyList())
+        assertEquals(DayTimeline.VehicleKind.MOTO, moto.vehicle)
+        assertEquals(90, moto.score)
+        val truck = DayTimeline.decideVehicle(trip(20, 60, 0.0, 88.0, depot, null), emptyList(), emptyList())
+        assertEquals(DayTimeline.VehicleKind.TRUCK, truck.vehicle)
+        assertEquals(95, truck.score)
+        val car = DayTimeline.decideVehicle(trip(20, 60, 0.05, 118.0, home, null), emptyList(), emptyList())
+        assertEquals(DayTimeline.VehicleKind.CAR, car.vehicle)
+        assertTrue(!car.confirmed)
+    }
+
+    @Test
+    fun `confirmarea bate deducerea`() {
+        val t = trip(20, 60, 0.9, 80.0, depot, null)
+        val c = listOf(DayTimeline.Confirmation(t0 + 40 * 60_000L, DayTimeline.VehicleKind.CAR, "Masina 1"))
+        val r = DayTimeline.decideVehicle(t, emptyList(), c)
+        assertEquals(DayTimeline.VehicleKind.CAR, r.vehicle)
+        assertEquals("Masina 1", r.label)
+        assertEquals(100, r.score)
+        assertTrue(r.confirmed)
+    }
+
+    @Test
+    fun `la lucru de la sosirea la camion pana la plecarea spre casa`() {
+        fun v(t: DayTimeline.Trip, k: DayTimeline.VehicleKind) = t.copy(vehicle = k)
+        val segs = listOf(
+            v(trip(400, 410, 0.9, 90.0, home, depot), DayTimeline.VehicleKind.MOTO),     // 06:40–06:50
+            v(trip(420, 480, 0.0, 85.0, depot, null), DayTimeline.VehicleKind.TRUCK),
+            v(trip(600, 700, 0.0, 85.0, null, depot), DayTimeline.VehicleKind.TRUCK),
+            v(trip(1110, 1120, 0.9, 90.0, depot, home), DayTimeline.VehicleKind.MOTO)    // 18:30
+        )
+        assertEquals(t0 + 410 * 60_000L to t0 + 1110 * 60_000L, DayTimeline.workSpan(segs))
+        assertNull(DayTimeline.workSpan(listOf(segs[0], segs[3])))
+        // inca la lucru: pana acum
+        val now = t0 + 900 * 60_000L
+        val atDepot = DayTimeline.Stay(t0 + 700 * 60_000L, now, depot, depot.lat, depot.lon, emptyMap())
+        assertEquals(t0 + 410 * 60_000L to now, DayTimeline.workSpan(segs.take(3) + atDepot, now))
+    }
+
 }
