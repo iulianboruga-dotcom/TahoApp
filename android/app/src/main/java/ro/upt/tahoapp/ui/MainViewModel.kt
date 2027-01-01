@@ -886,13 +886,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun consumeMessage() {
         _message.value = null
     }
-}
-
-fun DriverStatus.label(): String = when (this) {
-    DriverStatus.DRIVING -> "Condus"
-    DriverStatus.WORK -> "Alta munca"
-    DriverStatus.AVAILABILITY -> "Disponibil"
-    DriverStatus.REST -> "Repaus"
 
     companion object {
         /** Cat de departe in urma se cauta intervale necompletate. */
@@ -905,5 +898,11 @@ fun DriverStatus.label(): String = when (this) {
         /** Cat de departe se cauta, inainte si dupa zi, capetele opririi de noapte. */
         private const val EDGE_LOOKUP_MS = 18 * 3_600_000L
     }
+}
 
+fun DriverStatus.label(): String = when (this) {
+    DriverStatus.DRIVING -> "Condus"
+    DriverStatus.WORK -> "Alta munca"
+    DriverStatus.AVAILABILITY -> "Disponibil"
+    DriverStatus.REST -> "Repaus"
 }
