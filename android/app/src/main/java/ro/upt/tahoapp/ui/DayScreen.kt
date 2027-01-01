@@ -351,7 +351,7 @@ private fun ConfirmRow(t: DayTimeline.Trip, viewModel: MainViewModel) {
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             vehicles.forEach { v ->
                 FilterChip(
-                    selected = t.confirmed && t.vehicle == v.kind && t.label == v.display,
+                    selected = t.confirmed && t.vehicle == v.kind && (t.label ?: "") == v.short,
                     onClick = { viewModel.confirmTrip(t, v.key) },
                     label = { Text(v.display) }
                 )
@@ -413,13 +413,19 @@ private fun vehicleIcon(k: DayTimeline.VehicleKind) = when (k) {
 private fun scoreText(t: DayTimeline.Trip): String =
     if (t.confirmed) "confirmat" else if (t.vehicle == DayTimeline.VehicleKind.UNKNOWN) "fara giroscop" else "dedus ${t.score}%"
 
-private fun tripTitle(t: DayTimeline.Trip): String = when (t.vehicle) {
-    DayTimeline.VehicleKind.MOTO -> "Moto" + (t.label?.let { " $it" } ?: "")
-    DayTimeline.VehicleKind.TRUCK -> "Camion" + (t.label?.let { " $it" } ?: "") +
-        (t.odometerKm?.let { String.format(Locale.US, " · %,d km", it).replace(',', '.') } ?: "")
-    DayTimeline.VehicleKind.CAR -> "Masina" + (t.label?.let { " $it" } ?: "")
-    DayTimeline.VehicleKind.UNKNOWN -> "Deplasare"
-} + if (!t.confirmed && t.vehicle != DayTimeline.VehicleKind.UNKNOWN) " ?" else ""
+/** Simbolul arata deja vehiculul; titlul e matricula (sau numele), altfel felul vehiculului. */
+private fun tripTitle(t: DayTimeline.Trip): String {
+    val kind = when (t.vehicle) {
+        DayTimeline.VehicleKind.MOTO -> "Moto"
+        DayTimeline.VehicleKind.TRUCK -> "Camion"
+        DayTimeline.VehicleKind.CAR -> "Masina"
+        DayTimeline.VehicleKind.UNKNOWN -> "Deplasare"
+    }
+    val odo = if (t.vehicle == DayTimeline.VehicleKind.TRUCK)
+        t.odometerKm?.let { String.format(Locale.US, " · %,d km", it).replace(',', '.') } ?: "" else ""
+    val unsure = if (!t.confirmed && t.vehicle != DayTimeline.VehicleKind.UNKNOWN) " ?" else ""
+    return (t.label ?: kind) + odo + unsure
+}
 
 private fun clock(ms: Long): String = HOUR.format(Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()))
 

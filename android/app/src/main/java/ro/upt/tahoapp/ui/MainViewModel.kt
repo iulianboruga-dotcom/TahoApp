@@ -373,15 +373,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         val slots = vehicleSlots()
         val confirmations = rawMarks.filter { it.kind == VehicleMark.CONFIRM }.mapNotNull { m ->
-            slots.firstOrNull { it.key == m.label }?.let { DayTimeline.Confirmation(m.timeUtc, it.kind, it.display) }
+            slots.firstOrNull { it.key == m.label }?.let { DayTimeline.Confirmation(m.timeUtc, it.kind, it.short) }
         }
         val activities = ActivityProjector.project(events.since(Instant.ofEpochMilli(from).minus(java.time.Duration.ofDays(3))), now)
         val periods = activities.map {
             DayTimeline.Period(it.start.toEpochMilli(), (it.end ?: now).toEpochMilli(), it.status)
         }
         val end = minOf(to, nowMs + 60_000)
-        val truckSlot = slots.first { it.key == SLOT_TRUCK1 }.display
-        val carSlot = slots.first { it.key == SLOT_CAR1 }.display
+        val truckSlot = slots.first { it.key == SLOT_TRUCK1 }.short.ifBlank { null }
+        val carSlot = slots.first { it.key == SLOT_CAR1 }.short.ifBlank { null }
         val segments = withContext(Dispatchers.Default) {
             DayTimeline.build(from, end, points, rotation, places, marks, periods, confirmations)
         }.map { seg ->
@@ -474,6 +474,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      */
     data class VehicleSlot(val key: String, val title: String, val kind: DayTimeline.VehicleKind, val name: String, val plate: String) {
         val display: String get() = listOf(name.ifBlank { title }, plate).filter { it.isNotBlank() }.joinToString(" ")
+        /** In istoric, langa simbolul vehiculului: matricula, altfel numele; gol daca nu e niciuna. */
+        val short: String get() = plate.ifBlank { name }
     }
 
     private fun vehicleSlots(): List<VehicleSlot> = listOf(
@@ -606,6 +608,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      */
     private fun restoreDeclaredHistory() {
         viewModelScope.launch {
+            // Daca jurnalul incepe inaintea saptamanii trecute, contoarele saptamanal
+            // si bisaptamanal se calculeaza integral din el: orele de dinaintea
+            // instalarii nu mai conteaza, iar avertismentul „orientative” nu mai are rost.
+            val earliest = db.eventDao().earliestOccurredAt()
+            val previousWeekStart = ro.upt.tahoapp.domain.rules.CalendarWeek.containing(Instant.now()).previous().start
+            if (earliest != null && earliest <= previousWeekStart.toEpochMilli()) {
+                carriedOver.value = CarriedOverHours(declared = true)
+                return@launch
+            }
             events.since(engine.requiredWindow(Instant.now()))
                 .lastOrNull { it.type == EventType.HISTORY_DECLARED }
                 ?.let { event ->

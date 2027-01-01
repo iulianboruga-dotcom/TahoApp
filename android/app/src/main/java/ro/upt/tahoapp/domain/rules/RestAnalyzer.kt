@@ -188,7 +188,9 @@ object RestAnalyzer {
         rests: List<RestPeriod>,
         now: Instant
     ): List<WeeklyRestCompensation> = weeklyRests(rests)
-        .filter { it.duration < RegulationLimits.WEEKLY_REST_REGULAR }
+        // Un repaus inca in desfasurare nu e redus: poate ajunge la 45 de ore.
+        // Fara conditia asta, la 25 de ore de repaus aparea o datorie de 20.
+        .filter { it.end != null && it.duration < RegulationLimits.WEEKLY_REST_REGULAR }
         .map { reduced ->
             val deficit = RegulationLimits.WEEKLY_REST_REGULAR.minus(reduced.duration)
 

@@ -105,7 +105,8 @@ object DayTimeline {
         periods: List<Period>,
         confirmations: List<Confirmation> = emptyList()
     ): List<Segment> {
-        val n = ((dayEnd - dayStart) / MIN).toInt()
+        // Rotunjit in sus: cu sfarsitul la „acum”, ultimul minut e incomplet, dar are pozitii.
+        val n = ((dayEnd - dayStart + MIN - 1) / MIN).toInt()
         if (n <= 0) return emptyList()
         val good = points.filter { it.accuracyM <= MAX_ACCURACY_M && it.t in dayStart until dayEnd }.sortedBy { it.t }
         if (good.isEmpty()) return emptyList()
@@ -201,41 +202,29 @@ object DayTimeline {
         }
     }
 
-    /** Peste aceasta viteza nu e camionul: limitatorul il tine la ~90 km/h. */
-    const val TRUCK_MAX_KMH = 95.0
-
     /**
      * Vehiculul cursei, cu un scor de incredere.
      *
      * 1. Confirmarea soferului bate tot (scor 100).
      * 2. Butonul din notificarea „Pe motocicleta” (o alegere [MOTO_MARK_LEAD_MS]
      *    inainte de cursa sau in timpul ei) — tot confirmare.
-     * 3. Altfel se deduce: partea de motocicleta vine din giroscop; restul se
-     *    imparte intre camion si masina. In mod obisnuit e camionul (80%);
-     *    capetele intr-o parcare sau un depozit il intaresc, plecarea sau sosirea
-     *    acasa il slabesc (camionul nu sta acasa), iar peste [TRUCK_MAX_KMH] nu
-     *    mai poate fi camion.
+     * 3. Altfel se deduce numai motocicleta sau camionul, dupa giroscop: scorul e
+     *    partea minutelor de motocicleta, respectiv de camion. Masina nu se
+     *    deduce niciodata — nu se poate deosebi de camion dupa senzori, iar viteza
+     *    maxima din GPS (varfuri de 100–120 km/h si la camion) a dat prea multe
+     *    „masini” false. Masina vine doar din confirmare.
      */
     fun decideVehicle(t: Trip, marks: List<Mark>, confirmations: List<Confirmation>): Trip {
         val conf = confirmations.filter { it.t in t.start until t.end }.maxByOrNull { it.t }
         if (conf != null) {
             val mark = if (conf.kind == VehicleKind.TRUCK) truckMark(t, marks) else null
-            return t.copy(vehicle = conf.kind, label = conf.label, odometerKm = mark?.odometerKm, score = 100, confirmed = true)
+            return t.copy(vehicle = conf.kind, label = conf.label.ifBlank { null }, odometerKm = mark?.odometerKm, score = 100, confirmed = true)
         }
         val motoMark = marks.filter { it.kind == VehicleKind.MOTO && it.t in (t.start - MOTO_MARK_LEAD_MS) until t.end }.maxByOrNull { it.t }
         if (motoMark != null) return t.copy(vehicle = VehicleKind.MOTO, label = motoMark.label, odometerKm = null, score = 100, confirmed = true)
 
         val share = t.motoShare ?: return t.copy(vehicle = VehicleKind.UNKNOWN, label = null, odometerKm = null, score = 0)
-        val kinds = listOfNotNull(t.from?.kind, t.to?.kind)
-        var truckFactor = 0.8
-        if (kinds.any { it == PlaceKinds.TRUCK_PARKING || it == PlaceKinds.DEPOT }) truckFactor += 0.15
-        if (kinds.any { it == PlaceKinds.HOME }) truckFactor -= 0.4
-        if (t.maxSpeedKmh > TRUCK_MAX_KMH) truckFactor = 0.05
-        val sMoto = share
-        val sTruck = (1 - share) * truckFactor
-        val sCar = (1 - share) * (1 - truckFactor)
-        val (vehicle, best) = listOf(VehicleKind.MOTO to sMoto, VehicleKind.TRUCK to sTruck, VehicleKind.CAR to sCar)
-            .maxByOrNull { it.second }!!
+        val (vehicle, best) = if (share >= 0.5) VehicleKind.MOTO to share else VehicleKind.TRUCK to (1 - share)
         val mark = if (vehicle == VehicleKind.TRUCK) truckMark(t, marks) else null
         return t.copy(
             vehicle = vehicle, label = mark?.label, odometerKm = mark?.odometerKm,

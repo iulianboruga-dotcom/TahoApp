@@ -162,10 +162,12 @@ class ContextTest {
         assertEquals(90, moto.score)
         val truck = DayTimeline.decideVehicle(trip(20, 60, 0.0, 88.0, depot, null), emptyList(), emptyList())
         assertEquals(DayTimeline.VehicleKind.TRUCK, truck.vehicle)
-        assertEquals(95, truck.score)
-        val car = DayTimeline.decideVehicle(trip(20, 60, 0.05, 118.0, home, null), emptyList(), emptyList())
-        assertEquals(DayTimeline.VehicleKind.CAR, car.vehicle)
-        assertTrue(!car.confirmed)
+        assertEquals(99, truck.score)
+        // Masina nu se deduce niciodata, nici cu varfuri de viteza din GPS.
+        val fast = DayTimeline.decideVehicle(trip(20, 60, 0.05, 118.0, home, null), emptyList(), emptyList())
+        assertEquals(DayTimeline.VehicleKind.TRUCK, fast.vehicle)
+        assertEquals(95, fast.score)
+        assertTrue(!fast.confirmed)
     }
 
     @Test
@@ -194,6 +196,14 @@ class ContextTest {
         val now = t0 + 900 * 60_000L
         val atDepot = DayTimeline.Stay(t0 + 700 * 60_000L, now, depot, depot.lat, depot.lon, emptyMap())
         assertEquals(t0 + 410 * 60_000L to now, DayTimeline.workSpan(segs.take(3) + atDepot, now))
+    }
+
+
+    @Test
+    fun `ziua pana la acum, cu minutul curent incomplet, nu cade`() {
+        val pts = (0 until 600).map { DayTimeline.Point(t0 + it * 1000L, home.lat, home.lon, 0.0, 8.0) }
+        val segs = DayTimeline.build(t0, t0 + 599_500, pts, emptyList(), places, emptyList(), emptyList())
+        assertEquals(1, segs.size)
     }
 
 }

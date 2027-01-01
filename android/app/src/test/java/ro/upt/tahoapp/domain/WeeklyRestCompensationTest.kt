@@ -64,6 +64,19 @@ class WeeklyRestCompensationTest {
     }
 
     @Test
+    fun `un repaus inca in desfasurare nu lasa datorie`() {
+        val t = timeline().drive(8)
+        // Repausul a inceput acum 25 de ore si continua: poate ajunge la 45.
+        val open = Activity("deschis", DriverStatus.REST, t.now, null)
+        val now = t.now.plus(Duration.ofHours(25))
+
+        val result = RestAnalyzer.analyze(t.activities + open, now)
+
+        assertTrue(result.compensations.isEmpty())
+        assertEquals(Duration.ZERO, result.compensationOwed)
+    }
+
+    @Test
     fun `blocul necesar include cele noua ore de care compensarea se ataseaza`() {
         val t = timeline().drive(8).rest(24).drive(4)
 
